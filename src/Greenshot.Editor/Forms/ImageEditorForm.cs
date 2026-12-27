@@ -1067,7 +1067,7 @@ namespace Greenshot.Editor.Forms
         }
 
         /// <summary>
-        /// The bin button needs a file, and like the menu it is disabled while a crop waits for Confirm or Cancel
+        /// The bin button needs a file, and like the other tools it is disabled while a crop waits for Confirm or Cancel
         /// </summary>
         private void UpdateDeleteFileButton()
         {

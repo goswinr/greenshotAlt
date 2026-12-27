@@ -19,7 +19,7 @@ The button next to the fill color switches to a normal fill, which covers the im
 An open polyline is filled up to the straight line between its ends, which gets no outline. Polylines can be styled,
 copied, and undone as one object, and stay editable when saved in the `.greenshot` format.
 
-The red bin at the right end of the menu bar of the editor closes the shown capture and deletes its file, without asking to save changes.
+The red bin at the right end of the upper toolbar of the editor closes the shown capture and deletes its file, without asking to save changes.
 It is active when the capture has a file, and only affects the shown tab. The file goes to the Recycle Bin; where there is none,
 e.g. on a network share, Windows asks before it deletes the file permanently.
 

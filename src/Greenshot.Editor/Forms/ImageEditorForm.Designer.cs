@@ -581,11 +581,8 @@ namespace Greenshot.Editor.Forms
 									this.recipesToolStripMenuItem,
 									this.pluginToolStripMenuItem,
 									this.zoomMainMenuItem,
-									this.helpToolStripMenuItem,
-									this.btnDeleteFile});
+									this.helpToolStripMenuItem});
 			this.menuStrip1.Name = "menuStrip1";
-			this.menuStrip1.ShowItemToolTips = true;
-			this.menuStrip1.RightItem = this.btnDeleteFile;
 			this.menuStrip1.BackColor = System.Drawing.SystemColors.Control;
 			this.menuStrip1.TabIndex = 1;
 			// 
@@ -888,7 +885,9 @@ namespace Greenshot.Editor.Forms
 									this.btnSettings,
 									this.toolStripSeparator11,
 									this.toolStripSeparator16,
-									this.btnHelp});
+									this.btnHelp,
+									this.btnDeleteFile});
+			this.destinationsToolStrip.RightItem = this.btnDeleteFile;
 			// 
 			// btnSave
 			// 
@@ -1642,6 +1641,7 @@ namespace Greenshot.Editor.Forms
             this.btnDeleteFile.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Image;
             this.btnDeleteFile.Enabled = false;
             this.btnDeleteFile.Name = "btnDeleteFile";
+            this.btnDeleteFile.Overflow = System.Windows.Forms.ToolStripItemOverflow.Never;
             this.btnDeleteFile.Click += new System.EventHandler(this.BtnDeleteFileClick);
             // 
             // closeToolStripMenuItem

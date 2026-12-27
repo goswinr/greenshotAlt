@@ -23,6 +23,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
@@ -61,7 +62,7 @@ namespace Greenshot.Tests.Editor
                 editor.SelectTab(first);
                 Assert.True(button.Enabled);
 
-                // A crop which waits for Confirm or Cancel disables the menu bar
+                // A crop which waits for Confirm or Cancel disables the tool bar
                 var crop = new CropContainer(first.Surface) { Left = 20, Top = 20, Width = 100, Height = 80 };
                 first.Surface.AddElement(crop, false);
                 first.Surface.SelectElement(crop);
@@ -70,7 +71,7 @@ namespace Greenshot.Tests.Editor
                 first.Surface.RemoveElement(crop, false);
                 Assert.True(button.Enabled);
 
-                // Everything in the menu bar is enabled again after a crop, but not the bin of a capture without a file
+                // Everything in the tool bar is enabled again after a crop, but not the bin of a capture without a file
                 editor.SelectTab(second);
                 Assert.False(button.Enabled);
             });
@@ -122,20 +123,30 @@ namespace Greenshot.Tests.Editor
         }
 
         [Fact]
-        public void Button_StaysAtTheRightEndOfTheMenuBar()
+        public void Button_StaysAtTheRightEndOfTheToolBar()
         {
             RunWithEditor((editor, button) =>
             {
+                var toolBar = button.Owner;
+                Assert.Contains(toolBar.Items.Cast<ToolStripItem>(), item => item.Name == "btnSave");
                 foreach (int width in new[] { 900, 1200, 700 })
                 {
                     editor.Width = width;
                     Application.DoEvents();
-                    var menuBar = button.Owner;
-                    Assert.InRange(menuBar.Width, width - 40, width);
-                    Assert.InRange(menuBar.DisplayRectangle.Right - button.Bounds.Right, 0, 4);
-                    // Aligned right WinForms leaves it out of the UI Automation tree, see MenuStripEx.RightItem
+                    Assert.InRange(toolBar.Width, width - 40, width);
+                    Assert.InRange(toolBar.DisplayRectangle.Right - button.Bounds.Right, 0, 4);
+                    Assert.False(toolBar.OverflowButton.Visible);
+                    // Aligned right WinForms leaves it out of the UI Automation tree, see ToolStripEx.RightItem
                     Assert.Equal(ToolStripItemAlignment.Left, button.Alignment);
                 }
+
+                // Too narrow for all buttons: others go into the overflow menu, the bin doesn't
+                editor.MinimumSize = Size.Empty;
+                editor.Width = 250;
+                Application.DoEvents();
+                Assert.True(toolBar.OverflowButton.Visible);
+                Assert.Equal(ToolStripItemPlacement.Main, button.Placement);
+                Assert.InRange(button.Bounds.Right, 0, toolBar.Width);
             });
         }
 
