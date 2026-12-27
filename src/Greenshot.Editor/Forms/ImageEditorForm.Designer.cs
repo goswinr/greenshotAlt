@@ -210,6 +210,7 @@ namespace Greenshot.Editor.Forms
             this.closeToolStripMenuItem = new ToolStripMenuItem();
             this.closeAllToolStripMenuItem = new ToolStripMenuItem();
             this.closeTabToolStripMenuItem = new ToolStripMenuItem();
+            this.btnDeleteFile = new System.Windows.Forms.ToolStripButton();
             this.tabStrip = new Greenshot.Editor.Tabs.EditorTabStrip();
             this.fileSavedStatusContextMenu = new System.Windows.Forms.ContextMenuStrip(this.components);
 			this.copyPathMenuItem = new ToolStripMenuItem();
@@ -580,8 +581,10 @@ namespace Greenshot.Editor.Forms
 									this.recipesToolStripMenuItem,
 									this.pluginToolStripMenuItem,
 									this.zoomMainMenuItem,
-									this.helpToolStripMenuItem});
+									this.helpToolStripMenuItem,
+									this.btnDeleteFile});
 			this.menuStrip1.Name = "menuStrip1";
+			this.menuStrip1.ShowItemToolTips = true;
 			this.menuStrip1.BackColor = System.Drawing.SystemColors.Control;
 			this.menuStrip1.TabIndex = 1;
 			// 
@@ -1633,6 +1636,14 @@ namespace Greenshot.Editor.Forms
             this.closeTabToolStripMenuItem.Name = "closeTabToolStripMenuItem";
             this.closeTabToolStripMenuItem.Click += new System.EventHandler(this.CloseTabToolStripMenuItemClick);
             // 
+            // btnDeleteFile
+            // 
+            this.btnDeleteFile.Alignment = System.Windows.Forms.ToolStripItemAlignment.Right;
+            this.btnDeleteFile.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Image;
+            this.btnDeleteFile.Enabled = false;
+            this.btnDeleteFile.Name = "btnDeleteFile";
+            this.btnDeleteFile.Click += new System.EventHandler(this.BtnDeleteFileClick);
+            // 
             // closeToolStripMenuItem
             // 
             this.closeToolStripMenuItem.Name = "closeToolStripMenuItem";
@@ -1995,6 +2006,7 @@ namespace Greenshot.Editor.Forms
         private ToolStripMenuItem closeToolStripMenuItem;
         private ToolStripMenuItem closeAllToolStripMenuItem;
         private ToolStripMenuItem closeTabToolStripMenuItem;
+        private System.Windows.Forms.ToolStripButton btnDeleteFile;
         private Greenshot.Editor.Tabs.EditorTabStrip tabStrip;
         private System.Windows.Forms.ToolStripSeparator toolStripSeparator9;
 		private System.Windows.Forms.ToolStripSeparator toolStripSeparator7;

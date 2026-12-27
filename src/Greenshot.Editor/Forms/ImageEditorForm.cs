@@ -73,6 +73,7 @@ using log4net;
 using System.Threading.Tasks;
 using Greenshot.Base.Core.Export;
 using Greenshot.Base.Languages;
+using Greenshot.Base.Native;
 using Greenshot.Base.Expressions;
 
 namespace Greenshot.Editor.Forms
@@ -543,6 +544,7 @@ namespace Greenshot.Editor.Forms
             IconBinder.Bind(btnClipboard, IconSource.FromResource(typeof(ImageEditorForm), "btnClipboard.Image"));
             IconBinder.Bind(btnPrint, IconSource.FromResource(typeof(ImageEditorForm), "btnPrint.Image"));
             IconBinder.Bind(btnDelete, IconSource.FromResource(typeof(ImageEditorForm), "btnDelete.Image"));
+            IconBinder.Bind(btnDeleteFile, IconSource.FromResource(typeof(ImageEditorForm), "btnDeleteFile.Image"));
             IconBinder.Bind(btnCut, IconSource.FromResource(typeof(ImageEditorForm), "btnCut.Image"));
             IconBinder.Bind(btnCopy, IconSource.FromResource(typeof(ImageEditorForm), "btnCopy.Image"));
             IconBinder.Bind(btnPaste, IconSource.FromResource(typeof(ImageEditorForm), "btnPaste.Image"));
@@ -1026,6 +1028,52 @@ namespace Greenshot.Editor.Forms
         }
 
         /// <summary>
+        /// Deletes the file (into the Recycle Bin) for the bin button, replaced by the tests
+        /// </summary>
+        internal Func<string, IntPtr, bool> DeleteFile { get; set; } = RecycleBin.Delete;
+
+        /// <summary>
+        /// Delete the file of the tab and close the tab, without asking to save changes: the user doesn't want the capture anymore.
+        /// The window closes with its last tab. The tab stays open when its file isn't deleted.
+        /// </summary>
+        internal void DeleteFileAndCloseTab(EditorTab tab)
+        {
+            string path = tab?.Surface.LastSaveFullPath;
+            if (_closing || path == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (!DeleteFile(path, Handle))
+                {
+                    // Windows asked and the user answered no
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("Couldn't delete the file of a tab", ex);
+                tab.Surface.SendMessageEvent(this, SurfaceMessageTyp.Error, string.Format(Texts.Editor.DeleteFileFailed, path));
+                return;
+            }
+
+            if (tab.Window == this)
+            {
+                CloseTab(tab);
+            }
+        }
+
+        /// <summary>
+        /// The bin button needs a file, and like the menu it is disabled while a crop waits for Confirm or Cancel
+        /// </summary>
+        private void UpdateDeleteFileButton()
+        {
+            btnDeleteFile.Enabled = _surface?.LastSaveFullPath != null && !_controlsDisabledDueToConfirmable;
+        }
+
+        /// <summary>
         /// Close the window like the user does: the changed captures are saved first when the user wants it, the user can cancel.
         /// </summary>
         /// <returns>true when the window is closed</returns>
@@ -1396,6 +1444,7 @@ namespace Greenshot.Editor.Forms
         {
             string description = tab.Surface.LastSaveFullPath ?? tab.Surface.CaptureDetails?.Title;
             Text = string.IsNullOrEmpty(description) ? Texts.Editor.Title : description + " - " + Texts.Editor.Title;
+            UpdateDeleteFileButton();
             UpdateStatusLabel(tab.StatusText ?? string.Empty, tab.StatusIsFileSaved ? fileSavedStatusContextMenu : null, tab.StatusIsError, announce);
         }
 
@@ -1921,6 +1970,11 @@ namespace Greenshot.Editor.Forms
         private void CloseTabToolStripMenuItemClick(object sender, EventArgs e)
         {
             CloseTabAsync(SelectedTab).FireAndLog("Close a tab of the editor", Log);
+        }
+
+        private void BtnDeleteFileClick(object sender, EventArgs e)
+        {
+            DeleteFileAndCloseTab(SelectedTab);
         }
 
         /// <summary>
@@ -2967,6 +3021,8 @@ namespace Greenshot.Editor.Forms
                 _controlsDisabledDueToConfirmable = false;
             }
 
+            UpdateDeleteFileButton();
+
             // en/disable controls depending on whether an element is selected at all
             UpdateClipboardSurfaceDependencies();
             UpdateUndoRedoSurfaceDependencies();
@@ -3935,6 +3991,7 @@ namespace Greenshot.Editor.Forms
             this.alignLeftToolStripMenuItem.Text = Texts.Editor.AlignLeft;
             this.alignCenterToolStripMenuItem.Text = Texts.Editor.AlignCenter;
             this.alignRightToolStripMenuItem.Text = Texts.Editor.AlignRight;
+            this.btnDeleteFile.Text = Texts.Editor.DeleteFileAndClose;
             this.closeTabToolStripMenuItem.Text = Texts.Editor.CloseTab;
             tabStrip.NewTabText = Texts.Editor.NewImage;
             tabStrip.AccessibleName = Texts.Editor.TabList;

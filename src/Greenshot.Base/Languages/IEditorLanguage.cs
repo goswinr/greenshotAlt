@@ -197,6 +197,16 @@ namespace Greenshot.Base.Languages
         string CloseTab { get; }
 
         /// <summary>
+        /// Close and delete the file (to the Recycle Bin)
+        /// </summary>
+        string DeleteFileAndClose { get; }
+
+        /// <summary>
+        /// The file {0} could not be deleted, it is missing or in use.
+        /// </summary>
+        string DeleteFileFailed { get; }
+
+        /// <summary>
         /// Choose an emoji
         /// </summary>
         string EmojiPicker { get; }
