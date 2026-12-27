@@ -202,7 +202,7 @@ namespace Greenshot.Base.Languages
         string DeleteFileAndClose { get; }
 
         /// <summary>
-        /// The file {0} could not be deleted, it is missing or in use.
+        /// The file could not be deleted, it is missing or in use.
         /// </summary>
         string DeleteFileFailed { get; }
 

@@ -1055,7 +1055,8 @@ namespace Greenshot.Editor.Forms
             catch (Exception ex)
             {
                 Log.Warn("Couldn't delete the file of a tab", ex);
-                tab.Surface.SendMessageEvent(this, SurfaceMessageTyp.Error, string.Format(Texts.Editor.DeleteFileFailed, path));
+                // Without the path, which the title shows: the status bar hides a text which is too long for it
+                tab.Surface.SendMessageEvent(this, SurfaceMessageTyp.Error, Texts.Editor.DeleteFileFailed);
                 return;
             }
 
