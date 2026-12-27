@@ -39,6 +39,7 @@ namespace Greenshot.Editor.Drawing
     /// <summary>
     /// A sequence of straight segments, drawn with a click per corner and stored independently of its editable bounds.
     /// Clicking the start again closes it: the last corner connects to the first.
+    /// The fill color is multiplied with the image, like a highlighter; an open polyline is filled up to the straight line between its ends.
     /// </summary>
     [Serializable]
     public class PolylineContainer : DrawableContainer
@@ -58,11 +59,18 @@ namespace Greenshot.Editor.Drawing
         {
             AddField(GetType(), FieldType.LINE_THICKNESS, 2);
             AddField(GetType(), FieldType.LINE_COLOR, Color.Red);
+            AddField(GetType(), FieldType.FILL_COLOR, Color.Transparent);
             AddField(GetType(), FieldType.SHADOW, true);
         }
 
         protected override void OnDeserialized(StreamingContext context)
         {
+            if (!HasField(FieldType.FILL_COLOR))
+            {
+                // Saved before polylines had a fill: it stays without one, whatever the last used fill color is
+                AddField(new Field(FieldType.FILL_COLOR, GetType()) { Value = Color.Transparent });
+            }
+
             UpdateVertexAdorners();
         }
 
@@ -265,6 +273,50 @@ namespace Greenshot.Editor.Drawing
             }
         }
 
+        private bool HasFill => Colors.IsVisible(GetFieldValueAsColor(FieldType.FILL_COLOR, Color.Transparent));
+
+        /// <summary>
+        /// The fill is multiplied with the pixels under it, also while the polyline is drawn or moved
+        /// </summary>
+        internal override bool ReadsBackground => HasFill;
+
+        public override void DrawContent(Graphics graphics, Bitmap bmp, RenderMode renderMode, NativeRect clipRectangle, bool skipInvertedFilters = false)
+        {
+            if (bmp != null && HasFill)
+            {
+                Point[] vertices = VerticesToDraw(renderMode);
+                if (vertices.Length >= 3)
+                {
+                    using var path = CreateFillPath(vertices);
+                    MultiplyFill.Fill(graphics, bmp, path, GetFieldValueAsColor(FieldType.FILL_COLOR));
+                }
+            }
+
+            base.DrawContent(graphics, bmp, renderMode, clipRectangle, skipInvertedFilters);
+        }
+
+        /// <summary>
+        /// The filled area, for an open polyline up to the straight line between its ends. Where the outline crosses itself the
+        /// inside is filled too, without holes.
+        /// </summary>
+        private static GraphicsPath CreateFillPath(Point[] vertices)
+        {
+            var path = new GraphicsPath(FillMode.Winding);
+            path.AddPolygon(vertices);
+            return path;
+        }
+
+        private Point[] VerticesToDraw(RenderMode renderMode)
+        {
+            // The rubber band follows the pointer only in the editor, never in an export.
+            return renderMode == RenderMode.EDIT && ShowsPreview
+                ? Points.Append(_previewPoint.Value).ToArray()
+                : Points;
+        }
+
+        /// <summary>
+        /// Draws the line, the fill needs the pixels under it: see DrawContent
+        /// </summary>
         public override void Draw(Graphics graphics, RenderMode renderMode)
         {
             int thickness = GetFieldValueAsInt(FieldType.LINE_THICKNESS);
@@ -273,20 +325,13 @@ namespace Greenshot.Editor.Drawing
                 return;
             }
 
-            var points = new List<Point>(Points);
-            // The rubber band follows the pointer only in the editor, never in an export.
-            if (renderMode == RenderMode.EDIT && ShowsPreview)
-            {
-                points.Add(_previewPoint.Value);
-            }
-
-            if (points.Count < 2)
+            Point[] vertices = VerticesToDraw(renderMode);
+            if (vertices.Length < 2)
             {
                 return;
             }
 
             graphics.SmoothingMode = SmoothingMode.HighQuality;
-            Point[] vertices = points.ToArray();
             if (GetFieldValueAsBool(FieldType.SHADOW))
             {
                 DrawShadow(thickness, (alpha, step, shadowPen, brush) =>
@@ -325,6 +370,15 @@ namespace Greenshot.Editor.Drawing
             if (_points.Count < 2)
             {
                 return false;
+            }
+
+            if (_points.Count >= 3 && HasFill)
+            {
+                using var fillPath = CreateFillPath(Points);
+                if (fillPath.IsVisible(x, y))
+                {
+                    return true;
+                }
             }
 
             using var path = new GraphicsPath();

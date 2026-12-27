@@ -833,5 +833,166 @@ namespace Greenshot.Tests.Editor
             Assert.Equal(new Point(30, 35), pasted.Points[0]);
             Assert.Equal(new Point(20, 20), original.Points[0]);
         }
+
+        private static Surface CreateColorSurface(Color color)
+        {
+            var bitmap = new Bitmap(400, 300);
+            using (var graphics = Graphics.FromImage(bitmap))
+            {
+                graphics.Clear(color);
+            }
+
+            return new Surface(bitmap) { DrawingMode = DrawingModes.Polyline, Modified = false };
+        }
+
+        private static PolylineContainer Fill(PolylineContainer polyline, Color fill)
+        {
+            polyline.SetFieldValue(FieldType.SHADOW, false);
+            polyline.SetFieldValue(FieldType.LINE_THICKNESS, 2);
+            polyline.SetFieldValue(FieldType.LINE_COLOR, Color.Red);
+            polyline.SetFieldValue(FieldType.FILL_COLOR, fill);
+            return polyline;
+        }
+
+        private static void AssertColor(Color expected, Color actual)
+        {
+            Assert.InRange(actual.A, expected.A - 1, expected.A + 1);
+            Assert.InRange(actual.R, expected.R - 1, expected.R + 1);
+            Assert.InRange(actual.G, expected.G - 1, expected.G + 1);
+            Assert.InRange(actual.B, expected.B - 1, expected.B + 1);
+        }
+
+        [Fact]
+        public void OpenFill_MultipliesWithTheImage_WithoutAnOutlineBetweenTheEnds()
+        {
+            using var surface = CreateColorSurface(Color.FromArgb(200, 100, 50));
+            var polyline = Fill(DrawPolyline(surface), Color.FromArgb(255, 128, 0));
+            using var export = (Bitmap)surface.GetImageForExport();
+
+            Assert.False(polyline.IsClosed);
+            AssertColor(Color.FromArgb(200, 50, 0), export.GetPixel(80, 40));
+            // Just inside the line between the ends: only the fill
+            AssertColor(Color.FromArgb(200, 50, 0), export.GetPixel(62, 58));
+            AssertColor(Color.FromArgb(200, 100, 50), export.GetPixel(40, 80));
+            AssertColor(Color.Red, export.GetPixel(60, 20));
+        }
+
+        [Fact]
+        public void FillAlpha_IsTheStrength_AndBlackStaysBlack()
+        {
+            using var white = CreateColorSurface(Color.White);
+            Fill(DrawPolyline(white), Color.FromArgb(128, 255, 255, 0));
+            using var whiteExport = (Bitmap)white.GetImageForExport();
+            AssertColor(Color.FromArgb(255, 255, 127), whiteExport.GetPixel(80, 40));
+
+            using var black = CreateColorSurface(Color.Black);
+            Fill(DrawPolyline(black), Color.Yellow);
+            using var blackExport = (Bitmap)black.GetImageForExport();
+            AssertColor(Color.Black, blackExport.GetPixel(80, 40));
+        }
+
+        [Fact]
+        public void FillOnATransparentImage_ShowsTheColorItself()
+        {
+            using var surface = CreateColorSurface(Color.Transparent);
+            Fill(DrawPolyline(surface), Color.Yellow);
+            using var export = (Bitmap)surface.GetImageForExport();
+            AssertColor(Color.Yellow, export.GetPixel(80, 40));
+        }
+
+        [Fact]
+        public void Fill_IsVisibleWithoutALine_AndCanBeClicked()
+        {
+            using var surface = CreateColorSurface(Color.White);
+            var polyline = Fill(DrawPolyline(surface), Color.Transparent);
+            Assert.False(polyline.ClickableAt(80, 40));
+            polyline.SetFieldValue(FieldType.FILL_COLOR, Color.Yellow);
+            polyline.SetFieldValue(FieldType.LINE_THICKNESS, 0);
+            using var export = (Bitmap)surface.GetImageForExport();
+
+            AssertColor(Color.Yellow, export.GetPixel(80, 40));
+            Assert.True(polyline.ClickableAt(80, 40));
+            Assert.False(polyline.ClickableAt(40, 80));
+        }
+
+        [Fact]
+        public void SelfCrossingFill_HasNoHole()
+        {
+            using var surface = CreateColorSurface(Color.White);
+            // A five-pointed star drawn in one go: its center is enclosed twice
+            Click(surface, 100, 20);
+            Click(surface, 147, 165);
+            Click(surface, 24, 75);
+            Click(surface, 176, 75);
+            Click(surface, 53, 165);
+            Assert.True(surface.ProcessCanvasKey(Keys.Enter));
+            Fill(Assert.IsType<PolylineContainer>(Assert.Single(surface.Elements)), Color.Yellow);
+            using var export = (Bitmap)surface.GetImageForExport();
+            AssertColor(Color.Yellow, export.GetPixel(100, 100));
+        }
+
+        [Fact]
+        public void PaintingTheEditor_ShowsTheFillWhileDrawingAndAfterwards()
+        {
+            using var surface = CreateColorSurface(Color.FromArgb(200, 100, 50));
+            surface.FieldAggregator.GetField(FieldType.SHADOW).Value = false;
+            Click(surface, 20, 20);
+            Click(surface, 100, 20);
+            var draft = Assert.IsType<PolylineContainer>(Assert.Single(surface.Elements));
+            draft.SetFieldValue(FieldType.FILL_COLOR, Color.FromArgb(255, 128, 0));
+            Mouse(surface, "OnMouseMove", 100, 100, MouseButtons.None, 0);
+            AssertColor(Color.FromArgb(200, 50, 0), PaintedPixel(surface, 80, 40));
+
+            Click(surface, 100, 100);
+            Assert.True(surface.ProcessCanvasKey(Keys.Enter));
+            // Painting again doesn't multiply twice
+            AssertColor(Color.FromArgb(200, 50, 0), PaintedPixel(surface, 80, 40));
+            AssertColor(Color.FromArgb(200, 50, 0), PaintedPixel(surface, 80, 40));
+            draft.SetFieldValue(FieldType.FILL_COLOR, Color.Transparent);
+            AssertColor(Color.FromArgb(200, 100, 50), PaintedPixel(surface, 80, 40));
+        }
+
+        private static Color PaintedPixel(Surface surface, int x, int y)
+        {
+            using var bitmap = new Bitmap(400, 300);
+            using var graphics = Graphics.FromImage(bitmap);
+            using var args = new PaintEventArgs(graphics, new Rectangle(0, 0, 400, 300));
+            typeof(Control).GetMethod("OnPaint", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(surface, new object[] { args });
+            return bitmap.GetPixel(x, y);
+        }
+
+        [Fact]
+        public void PolylineSavedWithoutAFillField_LoadsUnfilled_AndCanBeFilled()
+        {
+            using var surface = CreateSurface();
+            var original = DrawPolyline(surface);
+            // Like a file from before polylines had a fill
+            original.RemoveField(original.GetField(FieldType.FILL_COLOR));
+            using var stream = new MemoryStream();
+            surface.SaveElementsToStream(stream);
+            stream.Position = 0;
+            using var loaded = CreateSurface();
+            loaded.LoadElementsFromStream(stream);
+
+            var restored = Assert.IsType<PolylineContainer>(Assert.Single(loaded.Elements));
+            Assert.Equal(original.Points, restored.Points);
+            Assert.Equal(Color.Transparent.ToArgb(), restored.GetFieldValueAsColor(FieldType.FILL_COLOR).ToArgb());
+            restored.SetFieldValue(FieldType.FILL_COLOR, Color.Yellow);
+            Assert.True(restored.ClickableAt(80, 40));
+        }
+
+        [Fact]
+        public void Fill_SurvivesSaveAndLoad()
+        {
+            using var surface = CreateSurface();
+            Fill(DrawPolyline(surface), Color.FromArgb(128, 1, 2, 3));
+            using var stream = new MemoryStream();
+            surface.SaveElementsToStream(stream);
+            stream.Position = 0;
+            using var loaded = CreateSurface();
+            loaded.LoadElementsFromStream(stream);
+            var restored = Assert.IsType<PolylineContainer>(Assert.Single(loaded.Elements));
+            Assert.Equal(Color.FromArgb(128, 1, 2, 3).ToArgb(), restored.GetFieldValueAsColor(FieldType.FILL_COLOR).ToArgb());
+        }
     }
 }

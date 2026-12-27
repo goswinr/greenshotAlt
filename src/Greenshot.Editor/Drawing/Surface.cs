@@ -3662,13 +3662,13 @@ namespace Greenshot.Editor.Drawing
         }
 
         /// <summary>
-        /// True when an element has a filter, the paint buffer is still needed then
+        /// True when an element has a filter or reads the pixels under it, the paint buffer is still needed then
         /// </summary>
         private bool AnyElementHasFilters()
         {
             foreach (var element in _elements)
             {
-                if (element.HasFilters)
+                if (element.HasFilters || element is DrawableContainer { ReadsBackground: true })
                 {
                     return true;
                 }

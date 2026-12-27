@@ -263,7 +263,7 @@ namespace Greenshot.Editor.Drawing
             foreach (var dc in this)
             {
                 // The cheap checks first, the drawing bounds are calculated
-                if (dc.HasFilters && dc.Status == EditStatus.IDLE && dc.DrawingBounds.IntersectsWith(clipRectangle))
+                if (dc is DrawableContainer { ReadsBackground: true } && dc.DrawingBounds.IntersectsWith(clipRectangle))
                 {
                     return true;
                 }
@@ -290,7 +290,7 @@ namespace Greenshot.Editor.Drawing
                 grown = false;
                 foreach (var drawableContainer in this)
                 {
-                    if (!(drawableContainer is DrawableContainer dc) || !dc.HasFilters || dc.Status != EditStatus.IDLE || !dc.DrawingBounds.IntersectsWith(area))
+                    if (!(drawableContainer is DrawableContainer dc) || !dc.ReadsBackground || !dc.DrawingBounds.IntersectsWith(area))
                     {
                         continue;
                     }

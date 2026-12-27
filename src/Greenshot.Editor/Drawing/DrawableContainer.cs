@@ -423,6 +423,11 @@ namespace Greenshot.Editor.Drawing
         }
 
         /// <summary>
+        /// True when drawing the element needs the pixels under it (see DrawContent), so the surface paints it on its buffer
+        /// </summary>
+        internal virtual bool ReadsBackground => HasFilters && Status == EditStatus.IDLE;
+
+        /// <summary>
         /// True if one of the filters is inverted, it covers the image outside the element
         /// </summary>
         public bool HasInvertedFilter
