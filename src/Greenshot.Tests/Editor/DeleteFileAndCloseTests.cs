@@ -121,6 +121,24 @@ namespace Greenshot.Tests.Editor
             });
         }
 
+        [Fact]
+        public void Button_StaysAtTheRightEndOfTheMenuBar()
+        {
+            RunWithEditor((editor, button) =>
+            {
+                foreach (int width in new[] { 900, 1200, 700 })
+                {
+                    editor.Width = width;
+                    Application.DoEvents();
+                    var menuBar = button.Owner;
+                    Assert.InRange(menuBar.Width, width - 40, width);
+                    Assert.InRange(menuBar.DisplayRectangle.Right - button.Bounds.Right, 0, 4);
+                    // Aligned right WinForms leaves it out of the UI Automation tree, see MenuStripEx.RightItem
+                    Assert.Equal(ToolStripItemAlignment.Left, button.Alignment);
+                }
+            });
+        }
+
         private static EditorTab AddTab(ImageEditorForm editor) => editor.AddTab(new Surface(new Bitmap(300, 200)), true, false);
 
         private static void RunWithEditor(Action<ImageEditorForm, ToolStripButton> test)

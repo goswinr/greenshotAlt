@@ -585,6 +585,7 @@ namespace Greenshot.Editor.Forms
 									this.btnDeleteFile});
 			this.menuStrip1.Name = "menuStrip1";
 			this.menuStrip1.ShowItemToolTips = true;
+			this.menuStrip1.RightItem = this.btnDeleteFile;
 			this.menuStrip1.BackColor = System.Drawing.SystemColors.Control;
 			this.menuStrip1.TabIndex = 1;
 			// 
@@ -1638,7 +1639,6 @@ namespace Greenshot.Editor.Forms
             // 
             // btnDeleteFile
             // 
-            this.btnDeleteFile.Alignment = System.Windows.Forms.ToolStripItemAlignment.Right;
             this.btnDeleteFile.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Image;
             this.btnDeleteFile.Enabled = false;
             this.btnDeleteFile.Name = "btnDeleteFile";
