@@ -27,6 +27,7 @@ using System.Drawing.Imaging;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Dapplo.Windows.Common.Extensions;
 using Dapplo.Windows.Common.Structs;
@@ -115,7 +116,16 @@ namespace Greenshot.Plugin.Win10
         /// <param name="image">Image</param>
         /// <param name="languageTag">Optional OCR language tag (e.g. en-US, de-DE)</param>
         /// <returns>List of IOcrLineFeature, null when there is no OCR language</returns>
-        public async Task<List<IOcrLineFeature>> DoOcrAsync(Image image, string languageTag = null)
+        public Task<List<IOcrLineFeature>> DoOcrAsync(Image image, string languageTag = null) => DoOcrAsync(image, null, null, null, null, languageTag);
+
+        /// <summary>
+        /// Scan the parts of the image one after the other. The pixels of all parts are copied before this returns. The engine reads a
+        /// whole part in one call: its lines are reported together, the known text isn't used, a part is only left out when none of its
+        /// text is needed anymore.
+        /// </summary>
+        /// <returns>List of IOcrLineFeature in pixels of the whole image, null when there is no OCR language</returns>
+        public async Task<List<IOcrLineFeature>> DoOcrAsync(Image image, IReadOnlyList<NativeRect> parts, IProgress<OcrProgress> progress,
+            Func<IReadOnlyList<NativeRect>> knownText, Func<NativeRect?> neededArea, string languageTag = null, CancellationToken cancellationToken = default)
         {
             if (image == null)
             {
@@ -128,11 +138,42 @@ namespace Greenshot.Plugin.Win10
                 return null;
             }
 
-            var ocrImage = OcrImage.Create(image);
-            using (ocrImage.Bitmap)
+            bool withoutSpaces = IsWrittenWithoutSpaces(ocrEngine.RecognizerLanguage?.LanguageTag);
+            var ocrImages = new List<(NativeRect Area, OcrImage Image)>();
+            try
             {
-                var ocrResult = await ocrEngine.RecognizeAsync(ocrImage.Bitmap).AsTask().ConfigureAwait(false);
-                return CreateOcrLines(ocrResult, ocrImage, IsWrittenWithoutSpaces(ocrEngine.RecognizerLanguage?.LanguageTag));
+                foreach (var area in OcrParts.Within(parts, image.Width, image.Height))
+                {
+                    ocrImages.Add((area, OcrImage.Create(image, area)));
+                }
+
+                var result = new List<IOcrLineFeature>();
+                int partsRead = 0;
+                foreach (var (area, ocrImage) in ocrImages)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (neededArea?.Invoke() is { } needed && !needed.IntersectsWith(area))
+                    {
+                        progress?.Report(new OcrProgress(new List<IOcrLineFeature>(), ++partsRead, 0, 0));
+                        continue;
+                    }
+                    var ocrResult = await ocrEngine.RecognizeAsync(ocrImage.Bitmap).AsTask(cancellationToken).ConfigureAwait(false);
+                    var lines = CreateOcrLines(ocrResult, ocrImage, withoutSpaces);
+                    foreach (var line in lines)
+                    {
+                        line.Offset(area.X, area.Y);
+                    }
+                    result.AddRange(lines);
+                    progress?.Report(new OcrProgress(lines, ++partsRead, 0, 0));
+                }
+                return result;
+            }
+            finally
+            {
+                foreach (var (_, ocrImage) in ocrImages)
+                {
+                    ocrImage.Bitmap.Dispose();
+                }
             }
         }
 
@@ -258,7 +299,29 @@ namespace Greenshot.Plugin.Win10
             /// </summary>
             public WpfPoint RotationCenter => ToImageRotationCenter(Bitmap.PixelWidth, Bitmap.PixelHeight, Scale, PaddingX, PaddingY);
 
-            public static OcrImage Create(Image image)
+            /// <summary>
+            /// The image of one part of the image, in pixels of that part
+            /// </summary>
+            public static OcrImage Create(Image image, NativeRect area)
+            {
+                if (area.X == 0 && area.Y == 0 && area.Width == image.Width && area.Height == image.Height)
+                {
+                    return Create(image);
+                }
+
+                using var part = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppPArgb);
+                using (var graphics = Graphics.FromImage(part))
+                {
+                    // The pixels as they are, no smoothing at the edges
+                    graphics.CompositingMode = CompositingMode.SourceCopy;
+                    graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    graphics.PixelOffsetMode = PixelOffsetMode.Half;
+                    graphics.DrawImage(image, new Rectangle(0, 0, area.Width, area.Height), new Rectangle(area.X, area.Y, area.Width, area.Height), GraphicsUnit.Pixel);
+                }
+                return Create(part);
+            }
+
+            private static OcrImage Create(Image image)
             {
                 // The engine doesn't take images larger than MaxImageDimension (e.g. several monitors side by side): scale those down
                 double maxDimension = OcrEngine.MaxImageDimension;

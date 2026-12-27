@@ -32,6 +32,8 @@ using Dapplo.Ini;
 using Dapplo.Windows.Common.Structs;
 using Greenshot.Base;
 using Greenshot.Base.Core;
+using Greenshot.Plugin.Win10;
+using Greenshot.Base.Interfaces.Ocr;
 using Greenshot.Base.Interfaces;
 using Greenshot.Base.Wpf;
 using Greenshot.Capturing.Tools;
@@ -280,6 +282,35 @@ namespace Greenshot.Settings.Views
                 input.BringIntoView();
                 input.Focus();
             }), System.Windows.Threading.DispatcherPriority.Input);
+        }
+
+        private void RemoveUiAutomationExcludedProcess_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.DataContext is string processName)
+            {
+                _viewModel.UiAutomationExcludedProcesses.Remove(processName);
+            }
+        }
+
+        private void AddUiAutomationExcludedProcess_Click(object sender, RoutedEventArgs e) => AddUiAutomationExcludedProcess();
+
+        private void NewUiAutomationExcludedProcess_KeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.Enter)
+            {
+                AddUiAutomationExcludedProcess();
+                e.Handled = true;
+            }
+        }
+
+        private void AddUiAutomationExcludedProcess()
+        {
+            // Several pasted at once are added one by one, like the AI tools exclusions
+            foreach (string name in (_viewModel.NewUiAutomationExcludedProcess ?? string.Empty).Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                _viewModel.AddUiAutomationExcludedProcess(name);
+            }
+            _viewModel.NewUiAutomationExcludedProcess = string.Empty;
         }
 
         private void CheckForUpdatesNow_Click(object sender, RoutedEventArgs e) =>
@@ -556,6 +587,7 @@ namespace Greenshot.Settings.Views
 #endif
 
             _viewModel.SaveExportMetadata();
+            _viewModel.SaveUiAutomationExclusions();
 
             // Save clipboard formats
             if (_viewModel.ClipboardFormats != null)
@@ -591,6 +623,8 @@ namespace Greenshot.Settings.Views
                 Log.Warn("The settings couldn't be applied, a setting was locked meanwhile", ex);
             }
             _applied = true;
+            // E.g. another RapidOCR model was chosen: its file is downloaded now (after asking), not during the next capture
+            (SimpleServiceProvider.Current.GetInstance<IOcrProvider>(isOptional: true) as OcrEngineSelector)?.AskWhenNotReady();
 
             // The recipe options, the theme and the language are written live: saved now, but only when one of them changed
             var config = IniConfigRegistry.Get();

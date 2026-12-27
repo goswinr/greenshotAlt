@@ -19,9 +19,12 @@
  * along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Threading;
 using System.Threading.Tasks;
+using Dapplo.Windows.Common.Structs;
 using Greenshot.Base.Interfaces.Plugin;
 
 namespace Greenshot.Base.Interfaces.Ocr
@@ -38,6 +41,25 @@ namespace Greenshot.Base.Interfaces.Ocr
         /// <param name="languageTag">Optional OCR language tag (e.g. en-US, de-DE)</param>
         /// <returns>List of detected OCR line features</returns>
         Task<List<IOcrLineFeature>> DoOcrAsync(Image image, string languageTag = null);
+
+        /// <summary>
+        /// The OCR of the parts of the image one after the other, in the given order (e.g. the screen under the cursor first), so the
+        /// text of the first part can be shown before the others are read. The pixels are read before this returns.
+        /// </summary>
+        /// <param name="image">Image</param>
+        /// <param name="parts">the parts in pixels of the image, see <see cref="OcrParts.Within"/>; null or empty for the whole image</param>
+        /// <param name="progress">gets the lines while they are read (an engine which reads line by line reports them in small groups,
+        /// else per part), in pixels of the whole image; may be null</param>
+        /// <param name="knownText">asked before the lines of a part are read: the areas (in pixels of the whole image) whose text is already
+        /// known, e.g. read from the application; an engine may leave out the lines there, they would be dropped anyway. May be null.</param>
+        /// <param name="neededArea">asked before a part and while its lines are read: only the text touching this area (in pixels of the
+        /// whole image) is still needed, e.g. the selection the user took while the OCR runs; null: all of it, empty: nothing more. The
+        /// engine may leave out the other lines. May be null.</param>
+        /// <param name="languageTag">Optional OCR language tag (e.g. en-US, de-DE)</param>
+        /// <param name="cancellationToken">stops before the next part</param>
+        /// <returns>The lines of all parts, in pixels of the whole image</returns>
+        Task<List<IOcrLineFeature>> DoOcrAsync(Image image, IReadOnlyList<NativeRect> parts, IProgress<OcrProgress> progress,
+            Func<IReadOnlyList<NativeRect>> knownText, Func<NativeRect?> neededArea, string languageTag = null, CancellationToken cancellationToken = default);
 
         /// <summary>
         /// Start the actual OCR of the surface image (the background, not the elements drawn on it), read before this returns

@@ -29,6 +29,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using Dapplo.Windows.Common.Extensions;
 using Dapplo.Windows.Common.Structs;
+using Dapplo.Windows.User32;
 using Greenshot.Base.Core;
 using Greenshot.Base.Interfaces.Capture;
 using Greenshot.Base.Languages;
@@ -51,6 +52,16 @@ namespace Greenshot.Capturing.Tools
         private readonly System.Diagnostics.Stopwatch _ocrHintTime = new();
         private DispatcherTimer _ocrHintTimer;
         private NativePoint _ocrHintOffset = new(ZoomerPlacement.Distance, ZoomerPlacement.Distance);
+        // The screens the OCR reads one after the other, and how many are read: the hint says which one it reads
+        private int _ocrParts;
+        private int _ocrPartsRead;
+        // Of the screen read now: how many of its lines are read, of how many (0 when the engine doesn't say): the mark in the hint fills up
+        private int _ocrLinesRead;
+        private int _ocrLinesToRead;
+        // What the user took while the OCR still reads: only the text there is still needed (null: all of it, empty: nothing more,
+        // a clicked line is complete). Read by the OCR thread.
+        private readonly object _neededAreaLock = new();
+        private NativeRect? _neededArea;
 
         public override CaptureMode Mode => CaptureMode.Text;
 
@@ -97,15 +108,15 @@ namespace Greenshot.Capturing.Tools
             {
                 return false;
             }
-            // A click on a single line selects it. The rectangle around rotated text also covers parts of the lines next to it:
-            // only the clicked line is kept, so its text is what was selected
-            if (clickedLine.Box.IsRotated)
+            // The OCR, when it still reads, stops: the clicked line is complete
+            NeededArea = NativeRect.Empty;
+            // A click on a single line selects it. The rectangle around the line also touches the words of the lines next to it (the
+            // boxes of the detection are larger than the text, rotated text even more): only the clicked line is kept, so its text is
+            // what was selected
+            var features = Host.Capture.CaptureDetails.Features;
+            lock (features)
             {
-                var features = Host.Capture.CaptureDetails.Features;
-                lock (features)
-                {
-                    features.RemoveAll(feature => feature is IOcrLineFeature && feature != clickedLine);
-                }
+                features.RemoveAll(feature => feature is IOcrLineFeature && feature != clickedLine);
             }
             AcceptSelection(clickedLine.Bounds);
             return true;
@@ -113,6 +124,8 @@ namespace Greenshot.Capturing.Tools
 
         protected override void AcceptSelection(NativeRect rect)
         {
+            // The OCR, when it still reads, only reads the lines in the selection: the text is there without waiting for the rest
+            NeededArea ??= rect;
             Host.Capture.CaptureDetails.CaptureMode = CaptureMode.Text;
             base.AcceptSelection(rect);
         }
@@ -233,8 +246,8 @@ namespace Greenshot.Capturing.Tools
                 }
                 return;
             }
-            // Started on the UI thread: the OCR result is merged and the window redrawn there
-            var ocrTask = RunOcrAsync(ocrProvider, processingTask);
+            // Started on the UI thread: the lines of each screen are merged and the window redrawn there
+            var ocrTask = RunOcrAsync(ocrProvider);
             captureDetails.ProcessingTask = processingTask != null ? Task.WhenAll(processingTask, ocrTask) : ocrTask;
             ShowOcrHintAsync(ocrTask).FireAndLog("Showing the OCR hint");
         }
@@ -300,7 +313,9 @@ namespace Greenshot.Capturing.Tools
         private void DrawOcrHint(DrawingContext drawingContext)
         {
             var style = Host.ToolStyle;
-            var text = style.CreateText(Texts.Core.OcrRunning, 10, bold: true);
+            // With several screens: which one is read now
+            string hint = _ocrParts > 1 ? $"{Texts.Core.OcrRunning} ({Math.Min(_ocrPartsRead + 1, _ocrParts)}/{_ocrParts})" : Texts.Core.OcrRunning;
+            var text = style.CreateText(hint, 10, bold: true);
             double padding = style.Scale(8);
             double radius = style.Scale(7);
             double markWidth = 2 * radius + padding;
@@ -314,43 +329,146 @@ namespace Greenshot.Capturing.Tools
             var accentRect = new Rect(bounds.X + border / 2, bounds.Y + border / 2, bounds.Width - border, bounds.Height - border);
             drawingContext.DrawRoundedRectangle(null, new Pen(style.Accent, border), accentRect, style.PanelCornerRadius, style.PanelCornerRadius);
 
-            // The turning arc, once a second
+            // The turning arc, once a second; while the lines of a screen are read, a ring which fills up with the lines read
             var center = new Point(bounds.X + padding + radius, bounds.Y + bounds.Height / 2);
-            var angle = _ocrHintTime.ElapsedMilliseconds % 1000 * 2 * Math.PI / 1000;
             Point OnCircle(double a) => new(center.X + radius * Math.Cos(a), center.Y + radius * Math.Sin(a));
-            var arc = new StreamGeometry();
-            using (var context = arc.Open())
+            double start, sweep;
+            if (_ocrLinesToRead > 0)
             {
-                context.BeginFigure(OnCircle(angle), false, false);
-                context.ArcTo(OnCircle(angle + 1.5 * Math.PI), new Size(radius, radius), 0, true, SweepDirection.Clockwise, true, false);
+                drawingContext.PushOpacity(0.3);
+                drawingContext.DrawEllipse(null, new Pen(style.Accent, style.Scale(2.5)), center, radius, radius);
+                drawingContext.Pop();
+                start = -Math.PI / 2;
+                // A little arc from the start: the ring is there before the first lines are read
+                sweep = Math.Max(0.05, Math.Min(1, (double)_ocrLinesRead / _ocrLinesToRead)) * 2 * Math.PI;
             }
-            arc.Freeze();
-            drawingContext.DrawGeometry(null, new Pen(style.Accent, style.Scale(2.5)), arc);
+            else
+            {
+                start = _ocrHintTime.ElapsedMilliseconds % 1000 * 2 * Math.PI / 1000;
+                sweep = 1.5 * Math.PI;
+            }
+            if (sweep >= 2 * Math.PI)
+            {
+                drawingContext.DrawEllipse(null, new Pen(style.Accent, style.Scale(2.5)), center, radius, radius);
+            }
+            else
+            {
+                var arc = new StreamGeometry();
+                using (var context = arc.Open())
+                {
+                    context.BeginFigure(OnCircle(start), false, false);
+                    context.ArcTo(OnCircle(start + sweep), new Size(radius, radius), 0, sweep > Math.PI, SweepDirection.Clockwise, true, false);
+                }
+                arc.Freeze();
+                drawingContext.DrawGeometry(null, new Pen(style.Accent, style.Scale(2.5)), arc);
+            }
 
             drawingContext.DrawText(text, new Point(bounds.X + padding + markWidth, bounds.Y + (bounds.Height - text.Height) / 2));
         }
 
-        private async Task RunOcrAsync(IOcrProvider ocrProvider, Task processingTask)
+        /// <summary>
+        /// The OCR screen by screen, the one under the cursor first: the lines are shown while they are read (a few at a time with RapidOCR,
+        /// per screen with Windows OCR), the user doesn't wait for all of them and can take a line which is there. Text read from the
+        /// application which comes later replaces the OCR lines under it (OcrLines.AddApplicationText).
+        /// </summary>
+        private async Task RunOcrAsync(IOcrProvider ocrProvider)
         {
             var capture = Host.Capture;
-            var cropAreaWhenFound = capture.CaptureDetails.CropArea;
-            var ocrLines = await ocrProvider.DoOcrAsync(capture.Image).ConfigureAwait(true);
-            if (processingTask != null)
+            var captureDetails = capture.CaptureDetails;
+            var cropAreaWhenFound = captureDetails.CropArea;
+            var parts = ScreensToRead(capture.Image.Width, capture.Image.Height);
+            _ocrParts = parts.Count;
+            _ocrPartsRead = 0;
+            _ocrLinesRead = _ocrLinesToRead = 0;
+            NeededArea = null;
+            // Created on the UI thread, so the lines are added there; all of them before the await below continues (both are posted in order)
+#pragma warning disable RS0030 // R9: UI code, the text capture tool runs on the UI thread, so the reports go there
+            var progress = new Progress<OcrProgress>(report =>
             {
-                // The application text read in the background decides where the OCR lines are needed; its failures are logged where it runs
-                await Task.WhenAny(processingTask).ConfigureAwait(true);
-            }
-            if (ocrLines != null && ocrLines.Any())
-            {
+                _ocrPartsRead = report.PartsRead;
+                _ocrLinesRead = report.LinesRead;
+                _ocrLinesToRead = report.LinesToRead;
+                // A clicked line was taken: the lines read until the OCR stopped would come back around it
+                if (report.Lines.Count == 0 || NeededArea is { IsEmpty: true })
+                {
+                    return;
+                }
                 // Cropped to the selection in the meantime: the lines are moved with it
-                OcrLines.AddRecognized(capture.CaptureDetails, ocrLines, cropAreaWhenFound);
-
-                if (capture.CaptureDetails is CaptureDetails concreteDetails)
+                OcrLines.AddRecognized(captureDetails, report.Lines, cropAreaWhenFound);
+                if (captureDetails is CaptureDetails concreteDetails)
                 {
                     concreteDetails.NotifyFeaturesChanged();
                 }
+                if (Host?.ActiveTool != this)
+                {
+                    return;
+                }
+                // The line under the cursor can be there now, without a move of the mouse
+                if (!IsSelecting)
+                {
+                    _hoveredLine = FindOcrLine(Host.CursorPosition);
+                }
+                Host.Redraw();
+            });
+#pragma warning restore RS0030
+            try
+            {
+                await ocrProvider.DoOcrAsync(capture.Image, parts, progress, () => ApplicationTextAreas(captureDetails, cropAreaWhenFound), () => NeededArea).ConfigureAwait(true);
             }
-            Host.Redraw();
+            finally
+            {
+                _ocrParts = 0;
+            }
+            Host?.Redraw();
+        }
+
+        /// <summary>
+        /// What of the capture the OCR still needs to read, in its pixels: set when the user takes a selection or a line while it reads
+        /// </summary>
+        private NativeRect? NeededArea
+        {
+            get
+            {
+                lock (_neededAreaLock)
+                {
+                    return _neededArea;
+                }
+            }
+            set
+            {
+                lock (_neededAreaLock)
+                {
+                    _neededArea = value;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Where the text read from the applications is, in pixels of the image the OCR reads: the OCR doesn't need to read it again. Asked
+        /// from the OCR thread.
+        /// </summary>
+        private static IReadOnlyList<NativeRect> ApplicationTextAreas(Greenshot.Base.Interfaces.ICaptureDetails captureDetails, NativeRect cropAreaWhenFound)
+        {
+            // Cropped in the meantime: back to the pixels of the image the OCR reads (as OcrLines.AddRecognized)
+            int dx = captureDetails.CropArea.X - cropAreaWhenFound.X, dy = captureDetails.CropArea.Y - cropAreaWhenFound.Y;
+            return OcrLines.Find(captureDetails)
+                .Where(line => line.Source == TextSource.UiAutomation)
+                .Select(line => line.Bounds.Offset(dx, dy))
+                .ToList();
+        }
+
+        /// <summary>
+        /// The screens in the capture of the whole screen, the one under the cursor first; any other capture is read as one
+        /// </summary>
+        private List<NativeRect> ScreensToRead(int width, int height)
+        {
+            var screenBounds = Host.ScreenBounds;
+            if (screenBounds.Width != width || screenBounds.Height != height)
+            {
+                return OcrParts.Within(null, width, height);
+            }
+            var screens = DisplayInfo.AllDisplayInfos.Select(display => display.Bounds.Offset(-screenBounds.X, -screenBounds.Y));
+            return OcrParts.CursorScreenFirst(screens, Host.CursorPosition, width, height);
         }
     }
 }

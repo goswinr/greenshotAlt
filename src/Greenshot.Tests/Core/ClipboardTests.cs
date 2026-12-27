@@ -140,6 +140,21 @@ namespace Greenshot.Tests.Core
         }
 
         [InteractiveDesktopFact]
+        public void RoundTrip_Png_FastestLevel()
+        {
+            using var bitmap = CreateTestBitmap();
+            // Level 1 for very large images: bigger, but the same pixels
+            using (var content = ClipboardHelper.CreateContent(bitmap, new[] { ClipboardFormat.PNG }, pngCompressionLevel: 1))
+            {
+                Assert.True(content.HasData);
+                ClipboardHelper.SetClipboardData(content.Contents);
+            }
+
+            using var image = ReadImage();
+            AssertSamePixels(bitmap, image, compareAlpha: true);
+        }
+
+        [InteractiveDesktopFact]
         public void RoundTrip_Dib()
         {
             using var bitmap = CreateTestBitmap();
@@ -689,12 +704,6 @@ namespace Greenshot.Tests.Core
 
         #region Busy clipboard
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool OpenClipboard(IntPtr hWndNewOwner);
-
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool CloseClipboard();
-
         [InteractiveDesktopFact]
         public async Task Busy_MessageNamesTheBlockingApplication()
         {
@@ -710,7 +719,7 @@ namespace Greenshot.Tests.Core
                     window.CreateHandle(new System.Windows.Forms.CreateParams());
                     // Clipboard history or another monitor can have the clipboard open for a moment after the previous test
                     int attempt = 0;
-                    while (!OpenClipboard(window.Handle))
+                    while (!ClipboardApi.OpenClipboard(window.Handle))
                     {
                         if (++attempt >= 50)
                         {
@@ -720,7 +729,7 @@ namespace Greenshot.Tests.Core
                     }
                     opened.Set();
                     release.Wait(TimeSpan.FromSeconds(30));
-                    CloseClipboard();
+                    ClipboardApi.CloseClipboard();
                 }
                 catch (Exception ex)
                 {

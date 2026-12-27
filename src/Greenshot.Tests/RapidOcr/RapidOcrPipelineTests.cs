@@ -20,12 +20,14 @@
  */
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Drawing.Text;
 using System.IO;
 using System.Linq;
 using System.Text;
+using Greenshot.Base.Interfaces.Plugin;
 using Greenshot.Plugin.RapidOcr.Recognition;
 using Xunit;
 
@@ -209,6 +211,150 @@ namespace Greenshot.Tests.RapidOcr
         /// With the models (GREENSHOT_RAPIDOCR_MODELS: a folder with det.onnx and rec.onnx, onnxruntime findable) and captures
         /// (GREENSHOT_OCR_SAMPLES): writes &lt;name&gt;.rapidocr.txt next to each capture
         /// </summary>
+        [Fact]
+        public void Parts_LinesAreInPixelsOfTheWholeImage()
+        {
+            string models = Environment.GetEnvironmentVariable(ModelsVariable);
+            Assert.SkipWhen(string.IsNullOrEmpty(models), $"Set {ModelsVariable}");
+
+            // Two "screens" side by side, the text on the right one
+            using var image = new Bitmap(1200, 300, PixelFormat.Format32bppArgb);
+            using (var graphics = Graphics.FromImage(image))
+            using (var font = new Font("Arial", 28, FontStyle.Bold, GraphicsUnit.Pixel))
+            {
+                graphics.Clear(Color.White);
+                graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                graphics.DrawString("Secret jumps over", font, Brushes.Black, 700, 130);
+            }
+
+            using var pipeline = new RapidOcrPipeline(Path.Combine(models, "det.onnx"), Path.Combine(models, "rec.onnx"));
+            using var pixels = RapidOcrPipeline.FromBitmap(image);
+            Assert.Empty(pipeline.Read(pixels, new Dapplo.Windows.Common.Structs.NativeRect(0, 0, 600, 300)));
+            var line = Assert.Single(pipeline.Read(pixels, new Dapplo.Windows.Common.Structs.NativeRect(600, 0, 600, 300)));
+
+            Assert.Equal("Secret jumps over", line.Text);
+            Assert.InRange(line.Bounds.X, 680, 720);
+            Assert.InRange(line.Bounds.Y, 120, 150);
+            Assert.All(line.Words, word => Assert.InRange(word.Box.Center.X, 700, 1000));
+
+            // The text is known (read from the application): its box isn't read (only one which is nearly all known text is left out)
+            var known = new[] { new Dapplo.Windows.Common.Structs.NativeRect(680, 115, 300, 60) };
+            Assert.Empty(pipeline.Read(pixels, new Dapplo.Windows.Common.Structs.NativeRect(600, 0, 600, 300), () => known));
+        }
+
+        /// <summary>
+        /// The lines are passed on batch by batch, in pixels of the whole image; a needed area taken while reading leaves out the rest
+        /// </summary>
+        [Fact]
+        public void Lines_AreReportedWhileReading_OnlyTheNeededAreaIsRead()
+        {
+            string models = Environment.GetEnvironmentVariable(ModelsVariable);
+            Assert.SkipWhen(string.IsNullOrEmpty(models), $"Set {ModelsVariable}");
+
+            // Ten lines on the right "screen": two batches of the recognition
+            using var image = new Bitmap(1200, 700, PixelFormat.Format32bppArgb);
+            using (var graphics = Graphics.FromImage(image))
+            using (var font = new Font("Arial", 28, FontStyle.Bold, GraphicsUnit.Pixel))
+            {
+                graphics.Clear(Color.White);
+                graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+                for (int i = 0; i < 10; i++)
+                {
+                    graphics.DrawString($"Line number {i} jumps", font, Brushes.Black, 650, 20 + i * 66);
+                }
+            }
+
+            using var pipeline = new RapidOcrPipeline(Path.Combine(models, "det.onnx"), Path.Combine(models, "rec.onnx"));
+            using var pixels = RapidOcrPipeline.FromBitmap(image);
+            var right = new Dapplo.Windows.Common.Structs.NativeRect(600, 0, 600, 700);
+            var reports = new List<(List<IOcrLineFeature> Lines, int Read, int ToRead)>();
+            var lines = pipeline.Read(pixels, right, null, null, (newLines, read, toRead) => reports.Add((newLines.ToList(), read, toRead)));
+
+            Assert.Equal(10, lines.Count);
+            // First the number of lines found, then the batches
+            Assert.Equal((0, 10), (reports[0].Read, reports[0].ToRead));
+            Assert.Empty(reports[0].Lines);
+            Assert.True(reports.Count >= 3, $"{reports.Count} reports");
+            Assert.Equal(10, reports.Last().Read);
+            Assert.Equal(lines.OrderBy(line => line.Bounds.Y).Select(line => line.Text), reports.SelectMany(report => report.Lines).OrderBy(line => line.Bounds.Y).Select(line => line.Text));
+            Assert.All(lines, line => Assert.InRange(line.Bounds.X, 630, 700));
+
+            // The user took the first line after the first batch: the second batch only reads what touches it
+            Dapplo.Windows.Common.Structs.NativeRect? needed = null;
+            var firstLine = new Dapplo.Windows.Common.Structs.NativeRect(640, 15, 400, 40);
+            int batches = 0;
+            var taken = pipeline.Read(pixels, right, null, () => needed, (_, read, _) =>
+            {
+                if (read > 0 && ++batches == 1) needed = firstLine;
+            });
+            Assert.InRange(taken.Count, 1, 7);
+            Assert.Contains(taken, line => line.Text == "Line number 0 jumps");
+
+            // Nothing needed anymore: nothing is read
+            Assert.Empty(pipeline.Read(pixels, right, null, () => Dapplo.Windows.Common.Structs.NativeRect.Empty));
+        }
+
+        [Theory]
+        [InlineData(3)]
+        [InlineData(8)]
+        [InlineData(17)]
+        [InlineData(18385)]
+        public void ArgMax_FindsTheFirstLargest(int length)
+        {
+            var random = new Random(length);
+            var values = new float[length];
+            for (int i = 0; i < length; i++)
+            {
+                values[i] = (float)random.NextDouble() - 20;
+            }
+            // The largest twice: the first counts, also in the part after the last full vector
+            int index = length * 2 / 3;
+            values[index] = 5;
+            values[length - 1] = 5;
+
+            Assert.Equal(index == length - 1 ? length - 1 : index, TextRecognizer.ArgMax(values, out float max));
+            Assert.Equal(5, max);
+        }
+
+        /// <summary>
+        /// The time of the batch sizes and thread counts on one capture of the screen: set GREENSHOT_OCR_BENCHMARK to a PNG, the results are
+        /// written next to it (.benchmark.txt). Run it in Release.
+        /// </summary>
+        [Fact]
+        public void Benchmark_BatchSizesAndThreads()
+        {
+            string models = Environment.GetEnvironmentVariable(ModelsVariable);
+            string sample = Environment.GetEnvironmentVariable("GREENSHOT_OCR_BENCHMARK");
+            Assert.SkipWhen(string.IsNullOrEmpty(models) || string.IsNullOrEmpty(sample), $"Set {ModelsVariable} and GREENSHOT_OCR_BENCHMARK");
+
+            using var bitmap = new Bitmap(sample);
+            using var pixels = RapidOcrPipeline.FromBitmap(bitmap);
+            var report = new StringBuilder();
+            report.AppendLine($"{bitmap.Width}x{bitmap.Height}, {Environment.ProcessorCount} logical processors, vectors of {System.Numerics.Vector<float>.Count} floats");
+            string threadsVariable = Environment.GetEnvironmentVariable("GREENSHOT_OCR_BENCHMARK_THREADS");
+            var threadCounts = string.IsNullOrEmpty(threadsVariable) ? new[] { 0 } : threadsVariable.Split(',').Select(int.Parse).ToArray();
+            foreach (int threads in threadCounts)
+            {
+                foreach (int batchSize in new[] { 6, 12, 24 })
+                {
+                    using var pipeline = new RapidOcrPipeline(Path.Combine(models, "det.onnx"), Path.Combine(models, "rec.onnx"), threads, batchSize);
+                    // The first run warms up ONNX Runtime
+                    pipeline.Read(pixels);
+                    var times = new System.Collections.Generic.List<long>();
+                    int lines = 0;
+                    for (int run = 0; run < 3; run++)
+                    {
+                        var watch = System.Diagnostics.Stopwatch.StartNew();
+                        lines = pipeline.Read(pixels).Count;
+                        times.Add(watch.ElapsedMilliseconds);
+                        report.AppendLine($"threads {threads}, batch {batchSize}, run {run + 1}: {watch.ElapsedMilliseconds} ms, {pipeline.LastTimings}");
+                    }
+                    report.AppendLine($"threads {threads}, batch {batchSize}: best {times.Min()} ms, {lines} lines");
+                }
+            }
+            File.WriteAllText(Path.ChangeExtension(sample, ".benchmark.txt"), report.ToString(), Encoding.UTF8);
+        }
+
         [Fact]
         public void Samples_AreRead()
         {
