@@ -142,6 +142,11 @@ namespace Greenshot.Base.Languages
         string Backcolor { get; }
 
         /// <summary>
+        /// Multiply the fill color with the image, like a highlighter
+        /// </summary>
+        string FillMultiply { get; }
+
+        /// <summary>
         /// Blur radius
         /// </summary>
         string BlurRadius { get; }

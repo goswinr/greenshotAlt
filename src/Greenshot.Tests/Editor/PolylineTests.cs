@@ -30,6 +30,7 @@ using Dapplo.Windows.Common.Extensions;
 using Greenshot.Base.Core;
 using Greenshot.Base.Interfaces;
 using Greenshot.Base.Interfaces.Drawing;
+using Greenshot.Editor.Configuration;
 using Greenshot.Editor.Drawing;
 using Greenshot.Editor.Drawing.Adorners;
 using Greenshot.Editor.Drawing.Fields;
@@ -968,6 +969,7 @@ namespace Greenshot.Tests.Editor
             var original = DrawPolyline(surface);
             // Like a file from before polylines had a fill
             original.RemoveField(original.GetField(FieldType.FILL_COLOR));
+            original.RemoveField(original.GetField(FieldType.FILL_MULTIPLY));
             using var stream = new MemoryStream();
             surface.SaveElementsToStream(stream);
             stream.Position = 0;
@@ -977,15 +979,57 @@ namespace Greenshot.Tests.Editor
             var restored = Assert.IsType<PolylineContainer>(Assert.Single(loaded.Elements));
             Assert.Equal(original.Points, restored.Points);
             Assert.Equal(Color.Transparent.ToArgb(), restored.GetFieldValueAsColor(FieldType.FILL_COLOR).ToArgb());
+            Assert.True(restored.GetFieldValueAsBool(FieldType.FILL_MULTIPLY));
             restored.SetFieldValue(FieldType.FILL_COLOR, Color.Yellow);
             Assert.True(restored.ClickableAt(80, 40));
+        }
+
+        [Fact]
+        public void NormalFill_CoversTheImage_AndCanBeUndone()
+        {
+            using var surface = CreateColorSurface(Color.FromArgb(200, 100, 50));
+            var polyline = Fill(DrawPolyline(surface), Color.FromArgb(255, 128, 0));
+            Assert.True(polyline.ReadsBackground);
+            // Like the button in the tool bar
+            surface.FieldAggregator.GetField(FieldType.FILL_MULTIPLY).Value = false;
+            try
+            {
+                Assert.False(polyline.ReadsBackground);
+                AssertColor(Color.FromArgb(255, 128, 0), PaintedPixel(surface, 80, 40));
+                using (var export = (Bitmap)surface.GetImageForExport())
+                {
+                    AssertColor(Color.FromArgb(255, 128, 0), export.GetPixel(80, 40));
+                    AssertColor(Color.Red, export.GetPixel(60, 20));
+                }
+
+                // The switch is remembered for the next polyline
+                using var next = new PolylineContainer(surface);
+                Assert.False(next.GetFieldValueAsBool(FieldType.FILL_MULTIPLY));
+
+                polyline.SetFieldValue(FieldType.LINE_THICKNESS, 0);
+                using (var export = (Bitmap)surface.GetImageForExport())
+                {
+                    AssertColor(Color.FromArgb(255, 128, 0), export.GetPixel(80, 40));
+                }
+
+                surface.Undo();
+                Assert.True(polyline.GetFieldValueAsBool(FieldType.FILL_MULTIPLY));
+                AssertColor(Color.FromArgb(200, 50, 0), PaintedPixel(surface, 80, 40));
+            }
+            finally
+            {
+                // The last used value is shared by the tests
+                polyline.SetFieldValue(FieldType.FILL_MULTIPLY, true);
+                EditorConfigurationHelper.UpdateLastFieldValue(IniConfigHelper.EnsureSection<IEditorConfiguration>(() => new EditorConfigurationImpl()),
+                    polyline.GetField(FieldType.FILL_MULTIPLY));
+            }
         }
 
         [Fact]
         public void Fill_SurvivesSaveAndLoad()
         {
             using var surface = CreateSurface();
-            Fill(DrawPolyline(surface), Color.FromArgb(128, 1, 2, 3));
+            Fill(DrawPolyline(surface), Color.FromArgb(128, 1, 2, 3)).SetFieldValue(FieldType.FILL_MULTIPLY, false);
             using var stream = new MemoryStream();
             surface.SaveElementsToStream(stream);
             stream.Position = 0;
@@ -993,6 +1037,7 @@ namespace Greenshot.Tests.Editor
             loaded.LoadElementsFromStream(stream);
             var restored = Assert.IsType<PolylineContainer>(Assert.Single(loaded.Elements));
             Assert.Equal(Color.FromArgb(128, 1, 2, 3).ToArgb(), restored.GetFieldValueAsColor(FieldType.FILL_COLOR).ToArgb());
+            Assert.False(restored.GetFieldValueAsBool(FieldType.FILL_MULTIPLY));
         }
     }
 }

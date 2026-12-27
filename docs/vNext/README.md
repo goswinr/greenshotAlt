@@ -15,6 +15,7 @@ Switching tools keeps the placed segments. Select a completed polyline to drag i
 a dragged vertex to 15° steps from the previous vertex (or the next vertex for the first point of an open polyline).
 Drag a segment with the selection tool to move the whole polyline.
 With a fill color a polyline highlights what is under it: the color is multiplied with the image, so dark text stays readable.
+The button next to the fill color switches to a normal fill, which covers the image.
 An open polyline is filled up to the straight line between its ends, which gets no outline. Polylines can be styled,
 copied, and undone as one object, and stay editable when saved in the `.greenshot` format.
 

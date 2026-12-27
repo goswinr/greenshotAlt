@@ -39,7 +39,7 @@ namespace Greenshot.Editor.Drawing
     /// <summary>
     /// A sequence of straight segments, drawn with a click per corner and stored independently of its editable bounds.
     /// Clicking the start again closes it: the last corner connects to the first.
-    /// The fill color is multiplied with the image, like a highlighter; an open polyline is filled up to the straight line between its ends.
+    /// The fill color is multiplied with the image, like a highlighter, or covers it (FILL_MULTIPLY); an open polyline is filled up to the straight line between its ends.
     /// </summary>
     [Serializable]
     public class PolylineContainer : DrawableContainer
@@ -60,6 +60,7 @@ namespace Greenshot.Editor.Drawing
             AddField(GetType(), FieldType.LINE_THICKNESS, 2);
             AddField(GetType(), FieldType.LINE_COLOR, Color.Red);
             AddField(GetType(), FieldType.FILL_COLOR, Color.Transparent);
+            AddField(GetType(), FieldType.FILL_MULTIPLY, true);
             AddField(GetType(), FieldType.SHADOW, true);
         }
 
@@ -69,6 +70,12 @@ namespace Greenshot.Editor.Drawing
             {
                 // Saved before polylines had a fill: it stays without one, whatever the last used fill color is
                 AddField(new Field(FieldType.FILL_COLOR, GetType()) { Value = Color.Transparent });
+            }
+
+            if (!HasField(FieldType.FILL_MULTIPLY))
+            {
+                // Saved before there was a normal fill
+                AddField(new Field(FieldType.FILL_MULTIPLY, GetType()) { Value = true });
             }
 
             UpdateVertexAdorners();
@@ -276,13 +283,13 @@ namespace Greenshot.Editor.Drawing
         private bool HasFill => Colors.IsVisible(GetFieldValueAsColor(FieldType.FILL_COLOR, Color.Transparent));
 
         /// <summary>
-        /// The fill is multiplied with the pixels under it, also while the polyline is drawn or moved
+        /// A multiplied fill needs the pixels under it, also while the polyline is drawn or moved
         /// </summary>
-        internal override bool ReadsBackground => HasFill;
+        internal override bool ReadsBackground => HasFill && GetFieldValueAsBool(FieldType.FILL_MULTIPLY);
 
         public override void DrawContent(Graphics graphics, Bitmap bmp, RenderMode renderMode, NativeRect clipRectangle, bool skipInvertedFilters = false)
         {
-            if (bmp != null && HasFill)
+            if (bmp != null && ReadsBackground)
             {
                 Point[] vertices = VerticesToDraw(renderMode);
                 if (vertices.Length >= 3)
@@ -315,16 +322,11 @@ namespace Greenshot.Editor.Drawing
         }
 
         /// <summary>
-        /// Draws the line, the fill needs the pixels under it: see DrawContent
+        /// Draws the line and a normal fill; a multiplied fill needs the pixels under it, see DrawContent
         /// </summary>
         public override void Draw(Graphics graphics, RenderMode renderMode)
         {
             int thickness = GetFieldValueAsInt(FieldType.LINE_THICKNESS);
-            if (thickness <= 0)
-            {
-                return;
-            }
-
             Point[] vertices = VerticesToDraw(renderMode);
             if (vertices.Length < 2)
             {
@@ -332,13 +334,25 @@ namespace Greenshot.Editor.Drawing
             }
 
             graphics.SmoothingMode = SmoothingMode.HighQuality;
-            if (GetFieldValueAsBool(FieldType.SHADOW))
+            if (thickness > 0 && GetFieldValueAsBool(FieldType.SHADOW))
             {
                 DrawShadow(thickness, (alpha, step, shadowPen, brush) =>
                 {
                     shadowPen.LineJoin = LineJoin.Round;
                     DrawSegments(graphics, shadowPen, vertices.Select(point => new Point(point.X + step, point.Y + step)).ToArray());
                 });
+            }
+
+            if (vertices.Length >= 3 && HasFill && !ReadsBackground)
+            {
+                using var path = CreateFillPath(vertices);
+                using var brush = new SolidBrush(GetFieldValueAsColor(FieldType.FILL_COLOR));
+                graphics.FillPath(brush, path);
+            }
+
+            if (thickness <= 0)
+            {
+                return;
             }
 
             using var pen = new Pen(GetFieldValueAsColor(FieldType.LINE_COLOR), thickness)

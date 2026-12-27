@@ -200,6 +200,7 @@ namespace Greenshot.Editor.Forms
 			this.arrowHeadNoneMenuItem = new ToolStripMenuItem();
 
 			this.shadowButton = new BindableToolStripButton();
+			this.fillMultiplyButton = new BindableToolStripButton();
 			this.toolStripSeparator = new System.Windows.Forms.ToolStripSeparator();
 			this.toolStripSeparator10 = new System.Windows.Forms.ToolStripSeparator();
 			this.btnConfirm = new BindableToolStripButton();
@@ -1006,6 +1007,7 @@ namespace Greenshot.Editor.Forms
 									this.obfuscateModeButton,
 									this.highlightModeButton,
 									this.btnFillColor,
+									this.fillMultiplyButton,
 									this.btnLineColor,
 									this.lineThicknessLabel,
 									this.lineThicknessUpDown,
@@ -1572,6 +1574,13 @@ namespace Greenshot.Editor.Forms
 			this.arrowHeadNoneMenuItem.Name = "arrowHeadNoneMenuItem";
 			this.arrowHeadNoneMenuItem.Tag = ArrowContainer.ArrowHeadCombination.NONE;
 			// 
+			// fillMultiplyButton
+			// 
+			this.fillMultiplyButton.CheckOnClick = true;
+			this.fillMultiplyButton.DisplayStyle = System.Windows.Forms.ToolStripItemDisplayStyle.Image;
+			this.fillMultiplyButton.ImageTransparentColor = System.Drawing.Color.Magenta;
+			this.fillMultiplyButton.Name = "fillMultiplyButton";
+			// 
 			// shadowButton
 			// 
 			this.shadowButton.CheckOnClick = true;
@@ -1924,6 +1933,7 @@ namespace Greenshot.Editor.Forms
 		private System.Windows.Forms.ToolStripSeparator toolStripSeparator10;
 		private System.Windows.Forms.ToolStripSeparator toolStripSeparator;
 		private BindableToolStripButton shadowButton;
+		private BindableToolStripButton fillMultiplyButton;
 		private BindableToolStripButton fontItalicButton;
 		private BindableToolStripButton fontBoldButton;
 		private ToolStripNumericUpDown fontSizeUpDown;

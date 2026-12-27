@@ -581,6 +581,7 @@ namespace Greenshot.Editor.Forms
             IconBinder.Bind(arrowHeadEndMenuItem, IconSource.FromResource(typeof(ImageEditorForm), "arrowHeadEndMenuItem.Image"));
             IconBinder.Bind(arrowHeadBothMenuItem, IconSource.FromResource(typeof(ImageEditorForm), "arrowHeadBothMenuItem.Image"));
             IconBinder.Bind(arrowHeadNoneMenuItem, IconSource.FromResource(typeof(ImageEditorForm), "arrowHeadNoneMenuItem.Image"));
+            IconBinder.Bind(fillMultiplyButton, IconSource.FromResource(typeof(ImageEditorForm), "fillMultiplyButton.Image"));
             IconBinder.Bind(shadowButton, IconSource.FromResource(typeof(ImageEditorForm), "shadowButton.Image"));
             IconBinder.Bind(btnConfirm, IconSource.FromResource(typeof(ImageEditorForm), "btnConfirm.Image"));
             IconBinder.Bind(btnApplyToImage, IconSource.FromResource(typeof(ImageEditorForm), "btnConfirm.Image"));
@@ -2802,6 +2803,7 @@ namespace Greenshot.Editor.Forms
         private void BindFieldControls()
         {
             Bind(btnFillColor, "SelectedColor", _surface.FieldAggregator.GetField(FieldType.FILL_COLOR), "Value", NotNullValidator.GetInstance());
+            Bind(fillMultiplyButton, "Checked", _surface.FieldAggregator.GetField(FieldType.FILL_MULTIPLY), "Value", NotNullValidator.GetInstance());
             Bind(btnLineColor, "SelectedColor", _surface.FieldAggregator.GetField(FieldType.LINE_COLOR), "Value", NotNullValidator.GetInstance());
             Bind(lineThicknessUpDown, "Value", _surface.FieldAggregator.GetField(FieldType.LINE_THICKNESS), "Value", DecimalIntConverter.GetInstance(),
                 NotNullValidator.GetInstance());
@@ -2866,6 +2868,7 @@ namespace Greenshot.Editor.Forms
             {
                 var props = (FieldAggregator)_surface.FieldAggregator;
                 btnFillColor.Visible = props.HasFieldValue(FieldType.FILL_COLOR);
+                fillMultiplyButton.Visible = props.HasFieldValue(FieldType.FILL_MULTIPLY);
                 btnLineColor.Visible = props.HasFieldValue(FieldType.LINE_COLOR);
                 lineThicknessLabel.Visible = lineThicknessUpDown.Visible = props.HasFieldValue(FieldType.LINE_THICKNESS);
                 toothHeightLabel.Visible = toothHeightUpDown.Visible = props.HasFieldValue(FieldType.TOOTH_HEIGHT);
@@ -3897,6 +3900,7 @@ namespace Greenshot.Editor.Forms
             this.grayscaleHighlightMenuItem.Text = Texts.Editor.HighlightGrayscale;
             this.magnifyMenuItem.Text = Texts.Editor.HighlightMagnify;
             this.btnFillColor.Text = Texts.Editor.Backcolor;
+            this.fillMultiplyButton.Text = Texts.Editor.FillMultiply;
             this.btnLineColor.Text = Texts.Editor.Forecolor;
             this.counterLabel.Text = Texts.Editor.CounterStartvalue;
             this.lineThicknessLabel.Text = Texts.Editor.Thickness;

@@ -35,6 +35,7 @@ namespace Greenshot.Editor.Drawing.Fields
         public static readonly IFieldType BLUR_RADIUS = new FieldType(nameof(BLUR_RADIUS));
         public static readonly IFieldType BRIGHTNESS = new FieldType(nameof(BRIGHTNESS));
         public static readonly IFieldType FILL_COLOR = new FieldType(nameof(FILL_COLOR));
+        public static readonly IFieldType FILL_MULTIPLY = new FieldType(nameof(FILL_MULTIPLY));
         public static readonly IFieldType FONT_BOLD = new FieldType(nameof(FONT_BOLD));
         public static readonly IFieldType FONT_FAMILY = new FieldType(nameof(FONT_FAMILY));
         public static readonly IFieldType FONT_ITALIC = new FieldType(nameof(FONT_ITALIC));
@@ -59,7 +60,7 @@ namespace Greenshot.Editor.Drawing.Fields
 
         public static IFieldType[] Values =
         {
-            ARROWHEADS, BLUR_RADIUS, BRIGHTNESS, FILL_COLOR, FONT_BOLD, FONT_FAMILY, FONT_ITALIC, FONT_SIZE, TEXT_HORIZONTAL_ALIGNMENT, TEXT_VERTICAL_ALIGNMENT, HIGHLIGHT_COLOR,
+            ARROWHEADS, BLUR_RADIUS, BRIGHTNESS, FILL_COLOR, FILL_MULTIPLY, FONT_BOLD, FONT_FAMILY, FONT_ITALIC, FONT_SIZE, TEXT_HORIZONTAL_ALIGNMENT, TEXT_VERTICAL_ALIGNMENT, HIGHLIGHT_COLOR,
             LINE_COLOR, LINE_THICKNESS, MAGNIFICATION_FACTOR, PIXEL_SIZE, PREVIEW_QUALITY, SHADOW, PREPARED_FILTER_OBFUSCATE, PREPARED_FILTER_HIGHLIGHT, FLAGS, CROPMODE, CUT_MARK_STYLE,
             TOOTH_HEIGHT, TOOTH_RANGE
         };
