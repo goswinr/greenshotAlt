@@ -851,6 +851,9 @@ namespace Greenshot.Editor.Forms
         private void UpdateTabStripVisibility()
         {
             tabStrip.Visible = EditorConfiguration.EditorTabs || Tabs.Count > 1;
+            // As long as the window isn't shown WinForms does no layout for this: the hidden tabs would keep their place,
+            // and a window which is fitted to the capture would get as much empty space around it
+            topToolStripContainer.ContentPanel.PerformLayout();
         }
 
         /// <summary>
@@ -3602,6 +3605,19 @@ namespace Greenshot.Editor.Forms
 
             // Upper bound. Don't make it bigger than the available working area.
             var maxWindowSize = GetAvailableScreenSpace();
+            // A capture which is too large in one direction gets a scroll bar, make room for it in the other direction.
+            bool tooWide = newWidth > maxWindowSize.Width;
+            bool tooHigh = newHeight > maxWindowSize.Height;
+            if (tooHigh)
+            {
+                newWidth += SystemInformation.VerticalScrollBarWidth;
+            }
+
+            if (tooWide)
+            {
+                newHeight += SystemInformation.HorizontalScrollBarHeight;
+            }
+
             newWidth = Math.Min(newWidth, maxWindowSize.Width);
             newHeight = Math.Min(newHeight, maxWindowSize.Height);
 
@@ -3614,8 +3630,18 @@ namespace Greenshot.Editor.Forms
             return new Size(newWidth, newHeight);
         }
 
+        /// <summary>
+        /// Everything of the window around the canvas area: the frame, the tool bars, the tabs and the panel area
+        /// </summary>
         private Size GetChromeSize()
-            => Size - panel1.ClientSize;
+            => Size - GetCanvasAreaSize();
+
+        /// <summary>
+        /// The room for the capture, with the place of the scroll bars: they are only there as long as the capture doesn't fit.
+        /// Counted as chrome they would leave empty space around the capture when the window is fitted to it.
+        /// </summary>
+        private Size GetCanvasAreaSize()
+            => panel1.Size - SystemInformation.Border3DSize - SystemInformation.Border3DSize;
 
         /// <summary>
         /// Compute a size that the form can take without getting out of working area of the screen.
@@ -3792,7 +3818,7 @@ namespace Greenshot.Editor.Forms
             // While a new window is placed it has no capture yet, there is nothing to fit then (AddTab fits it afterwards)
             _fitToCaptureAfterDpiChange = _surface != null && Size == GetOptimalWindowSize();
             var chromeSize = GetChromeSize();
-            var canvasAreaSize = panel1.ClientSize;
+            var canvasAreaSize = GetCanvasAreaSize();
             int width = (int)Math.Round(chromeSize.Width * (double)newDpi / oldDpi) + canvasAreaSize.Width;
             int height = (int)Math.Round(chromeSize.Height * (double)newDpi / oldDpi) + canvasAreaSize.Height;
             System.Runtime.InteropServices.Marshal.WriteInt32(m.LParam, 0, width);
