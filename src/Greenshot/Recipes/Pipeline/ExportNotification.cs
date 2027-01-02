@@ -35,6 +35,7 @@ using Greenshot.Base.Interfaces.Plugin;
 using Greenshot.Base.Languages;
 using Greenshot.Base.Recipes.Pipeline;
 using Greenshot.Base.Threading;
+using Greenshot.Recipes.Steps;
 using log4net;
 #if !GREENSHOT_LIGHT
 using Greenshot.Notifications;
@@ -241,7 +242,16 @@ namespace Greenshot.Recipes.Pipeline
             }
             else
             {
-                Shell32Api.OpenFolderAndSelect(result.FilePath);
+                // The notification can be clicked much later: the folder when the file is gone
+                string path = ShowInExplorerStep.FindExisting(result.FilePath);
+                if (path != null)
+                {
+                    Shell32Api.OpenFolderAndSelect(path);
+                }
+                else
+                {
+                    Log.WarnFormat("The file and its folder don't exist anymore: {0}", result.FilePath);
+                }
             }
         }
     }

@@ -22,6 +22,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -35,6 +36,7 @@ using Greenshot.Base.Threading;
 using Greenshot.Editor.Configuration;
 using Greenshot.Editor.Forms;
 using log4net;
+using Greenshot.Base.Core.Export;
 using Greenshot.Base.Core.FileFormat;
 using Greenshot.Base.Languages;
 
@@ -182,7 +184,8 @@ namespace Greenshot.Editor.Destinations
             {
                 // As a tab of the editor window used last or in its own window, see the settings
                 var tab = ImageEditorForm.Open(surface, _reuseAvailableEditor, _matchSizeToCapture);
-                if (!string.IsNullOrEmpty(captureDetails?.Filename))
+                // The name alone says nothing: a flow sets it before it saves, the save can still run or have failed
+                if (!string.IsNullOrEmpty(captureDetails?.Filename) && !surface.HasPendingSave() && File.Exists(captureDetails.Filename))
                 {
                     tab.SetImagePath(captureDetails.Filename);
                 }

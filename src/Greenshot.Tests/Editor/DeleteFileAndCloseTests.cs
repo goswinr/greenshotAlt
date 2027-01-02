@@ -26,6 +26,7 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Greenshot.Editor.Drawing;
 using Greenshot.Editor.Forms;
@@ -123,6 +124,131 @@ namespace Greenshot.Tests.Editor
         }
 
         [Fact]
+        public void MissingFile_IsNotDeleted_AndTheButtonIsDisabledUntilItIsSavedAgain()
+        {
+            RunWithEditor((editor, button) =>
+            {
+                editor.DeleteFile = (_, _) => throw new InvalidOperationException("There is nothing to delete");
+                var tab = AddTab(editor);
+                tab.SetImagePath(SecondFile);
+                editor.FileExists = _ => false;
+
+                button.PerformClick();
+
+                Assert.Equal(2, editor.Tabs.Count);
+                Assert.True(tab.StatusIsError);
+                // Without the menu to copy the path and open the folder
+                Assert.False(tab.StatusIsFileSaved);
+                Assert.False(button.Enabled);
+
+                editor.FileExists = _ => true;
+                tab.SetImagePath(SecondFile);
+                Assert.True(button.Enabled);
+            });
+        }
+
+        [Fact]
+        public void FileRemovedOutsideOfTheEditor_DisablesTheButtonWhenTheTabIsShown()
+        {
+            RunWithEditor((editor, button) =>
+            {
+                var first = editor.SelectedTab;
+                first.SetImagePath(FirstFile);
+                AddTab(editor);
+                editor.FileExists = _ => false;
+
+                editor.SelectTab(first);
+
+                PumpUntil(() => !button.Enabled);
+            });
+        }
+
+        [Fact]
+        public void DeleteDuringTheSave_WaitsForTheFile()
+        {
+            RunWithEditor((editor, button) =>
+            {
+                var deleted = new List<string>();
+                editor.DeleteFile = (path, _) =>
+                {
+                    deleted.Add(path);
+                    return true;
+                };
+                var tab = AddTab(editor);
+                tab.SetImagePath(SecondFile);
+                var save = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                tab.Surface.PendingSave = save.Task;
+
+                button.PerformClick();
+                Application.DoEvents();
+                Assert.Empty(deleted);
+                Assert.Equal(2, editor.Tabs.Count);
+
+                save.SetResult(true);
+                PumpUntil(() => editor.Tabs.Count == 1);
+                Assert.Equal(new[] { SecondFile }, deleted);
+            });
+        }
+
+        [Fact]
+        public void CloseDuringTheSave_WaitsAndDoesNotAsk()
+        {
+            RunWithEditor((editor, _) =>
+            {
+                var tab = AddTab(editor);
+                tab.Surface.Modified = true;
+                var save = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                tab.Surface.PendingSave = save.Task;
+
+                var close = editor.CloseTabAsync(tab);
+                Application.DoEvents();
+                Assert.False(close.IsCompleted);
+                Assert.Equal(2, editor.Tabs.Count);
+
+                // What the flow does when the file was written: a question now would block the test until its timeout
+                tab.Surface.Modified = false;
+                save.SetResult(true);
+                PumpUntil(() => close.IsCompleted);
+                Assert.Single(editor.Tabs);
+            });
+        }
+
+        [Fact]
+        public void ShowingACapture_IsNoChangeOfIt()
+        {
+            // Else every capture whose save ends after the editor opened would stay modified, and closing it would ask
+            RunWithEditor((editor, _) =>
+            {
+                var surface = new Surface(new Bitmap(300, 200)) { Modified = true };
+                int changes = surface.ChangeCount;
+
+                var tab = editor.AddTab(surface, false, true);
+                Application.DoEvents();
+                editor.SelectTab(editor.Tabs[0]);
+                editor.SelectTab(tab);
+                editor.Activate();
+                editor.Width += 50;
+                Application.DoEvents();
+                Assert.Equal(changes, surface.ChangeCount);
+                Assert.True(surface.Modified);
+
+                surface.AddElement(new RectangleContainer(surface) { Left = 10, Top = 10, Width = 50, Height = 50 });
+                Assert.NotEqual(changes, surface.ChangeCount);
+            });
+        }
+
+        private static void PumpUntil(Func<bool> condition)
+        {
+            var timeout = System.Diagnostics.Stopwatch.StartNew();
+            while (!condition())
+            {
+                Assert.True(timeout.Elapsed < TimeSpan.FromSeconds(10), "Timed out");
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+        }
+
+        [Fact]
         public void Button_StaysAtTheRightEndOfTheToolBar()
         {
             RunWithEditor((editor, button) =>
@@ -160,6 +286,7 @@ namespace Greenshot.Tests.Editor
                 try
                 {
                     using var editor = new ImageEditorForm(new Surface(new Bitmap(300, 200)), true, false);
+                    editor.FileExists = _ => true;
                     editor.Show();
                     var button = (ToolStripButton)typeof(ImageEditorForm).GetField("btnDeleteFile", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(editor);
                     test(editor, button);

@@ -29,12 +29,14 @@ using Greenshot.Base;
 using Greenshot.Base.Core;
 using Greenshot.Base.Core.Enums;
 using Greenshot.Base.Core.Export;
+using Greenshot.Base.Core.FileFormat;
 using Greenshot.Base.Interfaces;
 using Greenshot.Base.Interfaces.Plugin;
 using Greenshot.Base.Recipes;
 using Greenshot.Base.Recipes.Pipeline;
 using Greenshot.Base.Threading;
 using Greenshot.Destinations;
+using Greenshot.Editor.Destinations;
 using log4net;
 
 namespace Greenshot.Recipes.Pipeline
@@ -130,44 +132,78 @@ namespace Greenshot.Recipes.Pipeline
 
             var failedExports = new List<(string Designation, string Error, Exception Exception)>();
             var copies = new Dictionary<string, PreparedCopy>();
-            foreach (var destination in destinationList.OrderBy(d => d, DestinationComparer.Instance))
+            var ordered = destinationList.OrderBy(d => d, DestinationComparer.Instance).ToList();
+            TaskCompletionSource<bool> pendingSave = null;
+            if (!skipFileDestinations && CanOpenEditorBeforeSaving(context, ordered, sharedFileOutputSettings, captureDetails))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var destinationToUse = destination;
-                if (skipFileDestinations && (destination.Designation == nameof(WellKnownDestinations.FileNoDialog) || destination.Designation == nameof(WellKnownDestinations.FileDialog)))
+                // The user doesn't wait for the encoder. The editor waits for the save before it does anything with the file (ISurface.PendingSave).
+                var editor = ordered.First(d => d.Designation == EditorDestination.DESIGNATION);
+                ordered.Remove(editor);
+                ordered.Insert(ordered.FindIndex(d => d.Designation == nameof(WellKnownDestinations.FileNoDialog)), editor);
+                pendingSave = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            try
+            {
+                if (pendingSave != null)
                 {
-                    context.LogStep($"The quality dialog was cancelled, not saving to {destination.Descriptor?.DisplayName}");
-                    continue;
+                    await source.UseSurfaceAsync(s => s.PendingSave = pendingSave.Task, cancellationToken).ConfigureAwait(false);
                 }
 
-                if (destination.Designation == nameof(WellKnownDestinations.FileNoDialog))
+                foreach (var destination in ordered)
                 {
-                    // The flow can override the options of the file export
-                    destinationToUse = new FileDestination(new FileDestinationOptions
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var destinationToUse = destination;
+                    if (skipFileDestinations && (destination.Designation == nameof(WellKnownDestinations.FileNoDialog) || destination.Designation == nameof(WellKnownDestinations.FileDialog)))
                     {
-                        IfFileExists = context.Properties.TryGetValue("Destination.IfFileExists", out var ifeVal) && ifeVal is FileExistsAction ife ? ife : (FileExistsAction?)null,
-                        FilePath = context.Properties.TryGetValue("Destination.Filename", out var fileVal) ? fileVal as string : null,
-                        CopyPathToClipboard = context.Properties.TryGetValue("Destination.CopyPathToClipboard", out var cpVal) && cpVal is bool cp ? cp : (bool?)null,
-                        OutputSettings = sharedFileOutputSettings,
-                        HdrFormat = context.Properties.TryGetValue("Destination.HdrFormat", out var hdrVal) ? hdrVal as string : null,
-                        AskForFilename = context.Properties.TryGetValue("Destination.AskForFilename", out var askVal) && askVal is bool ask && ask
-                    });
-                }
+                        context.LogStep($"The quality dialog was cancelled, not saving to {destination.Descriptor?.DisplayName}");
+                        continue;
+                    }
 
-                context.LogStep($"Calling destination: {destination.Descriptor?.DisplayName}");
-                Log.InfoFormat("Calling destination {0}", destination.Designation);
-                var result = await ExportWithChainsAsync(context, destinationToUse, destination.Designation, source, captureDetails, userInteraction, copies, false, cancellationToken).ConfigureAwait(false);
-                if (destinationToUse is FileDestination && result.Status == ExportStatus.Succeeded && result.FilePath != null && context.Properties.ContainsKey("Destination.Filename"))
-                {
-                    // The file which was saved: a number may have been added, or another file picked in the save dialog
-                    context.Properties["Destination.Filename"] = result.FilePath;
+                    if (destination.Designation == nameof(WellKnownDestinations.FileNoDialog))
+                    {
+                        // The flow can override the options of the file export
+                        destinationToUse = new FileDestination(new FileDestinationOptions
+                        {
+                            IfFileExists = context.Properties.TryGetValue("Destination.IfFileExists", out var ifeVal) && ifeVal is FileExistsAction ife ? ife : (FileExistsAction?)null,
+                            FilePath = context.Properties.TryGetValue("Destination.Filename", out var fileVal) ? fileVal as string : null,
+                            CopyPathToClipboard = context.Properties.TryGetValue("Destination.CopyPathToClipboard", out var cpVal) && cpVal is bool cp ? cp : (bool?)null,
+                            OutputSettings = sharedFileOutputSettings,
+                            HdrFormat = context.Properties.TryGetValue("Destination.HdrFormat", out var hdrVal) ? hdrVal as string : null,
+                            AskForFilename = context.Properties.TryGetValue("Destination.AskForFilename", out var askVal) && askVal is bool ask && ask
+                        });
+                    }
+
+                    if (destination.Designation == EditorDestination.DESIGNATION && !ReferenceEquals(destination, ordered[ordered.Count - 1]))
+                    {
+                        await TakeSnapshotAsync(source, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    context.LogStep($"Calling destination: {destination.Descriptor?.DisplayName}");
+                    Log.InfoFormat("Calling destination {0}", destination.Designation);
+                    var result = await ExportWithChainsAsync(context, destinationToUse, destination.Designation, source, captureDetails, userInteraction, copies, false, cancellationToken).ConfigureAwait(false);
+                    if (destinationToUse is FileDestination && result.Status == ExportStatus.Succeeded && result.FilePath != null && context.Properties.ContainsKey("Destination.Filename"))
+                    {
+                        // The file which was saved: a number may have been added, or another file picked in the save dialog
+                        context.Properties["Destination.Filename"] = result.FilePath;
+                    }
+                    if (result.Status == ExportStatus.Failed)
+                    {
+                        // Keep the capture, so the user can open it in the editor (notification click)
+                        payload.RetainSurfaceForEditor = true;
+                        failedExports.Add((destination.Designation, result.Error ?? "unknown error", result.Exception));
+                    }
+                    if (destinationToUse is FileDestination)
+                    {
+                        // Saved or failed, and the surface knows it: the other destinations (e.g. the clipboard) don't matter for the file
+                        pendingSave?.TrySetResult(true);
+                    }
                 }
-                if (result.Status == ExportStatus.Failed)
-                {
-                    // Keep the capture, so the user can open it in the editor (notification click)
-                    payload.RetainSurfaceForEditor = true;
-                    failedExports.Add((destination.Designation, result.Error ?? "unknown error", result.Exception));
-                }
+            }
+            finally
+            {
+                // Also when the flow was cancelled or failed: the editor must not wait for a save which never ends
+                pendingSave?.TrySetResult(true);
             }
 
             if (failedExports.Count > 0)
@@ -175,6 +211,52 @@ namespace Greenshot.Recipes.Pipeline
                 context.Properties["DestinationExportErrors"] = string.Join("; ", failedExports.Select(f => $"{f.Designation}: {f.Error}"));
                 var first = failedExports[0];
                 throw new DestinationExportException($"Export to {first.Designation} failed: {first.Error}", first.Designation, first.Exception);
+            }
+        }
+
+        /// <summary>
+        /// Can the editor show the capture before its file is saved? Only when the file is made from the snapshot of the capture:
+        /// the .greenshot format and the HDR files are made from the surface itself, which the user can already change then.
+        /// Not with a save dialog, and not when extensions change a copy of the capture for one of them.
+        /// </summary>
+        private static bool CanOpenEditorBeforeSaving(CaptureFlowContext context, IReadOnlyList<IDestination> destinations, SurfaceOutputSettings outputSettings, ICaptureDetails captureDetails)
+        {
+            if (destinations.Count(d => d.Designation == EditorDestination.DESIGNATION) != 1 || destinations.Count(d => d.Designation == nameof(WellKnownDestinations.FileNoDialog)) != 1
+                || ChainsFor(context, EditorDestination.DESIGNATION).Count > 0 || ChainsFor(context, nameof(WellKnownDestinations.FileNoDialog)).Count > 0)
+            {
+                return false;
+            }
+
+            if ((context.Properties.TryGetValue("Destination.AskForFilename", out var askValue) && askValue is true)
+                || (context.Properties.TryGetValue("Destination.HdrFormat", out var hdrValue) && HdrOutput.IsHdrFormat(hdrValue as string)))
+            {
+                return false;
+            }
+
+            // The same file name as FileDestination: the one of the flow, of the capture, or a new one in the format of the settings
+            string path = (context.Properties.TryGetValue("Destination.Filename", out var fileValue) ? fileValue as string : null) ?? captureDetails.Filename;
+            string format = path != null ? ImageIO.FormatForFilename(path) : outputSettings.Format;
+            return !WellKnownFileFormats.IsEqualFormat(WellKnownFileFormats.Greenshot, format) && !WellKnownFileFormats.IsEqualFormat(WellKnownFileFormats.Jxr, format);
+        }
+
+        /// <summary>
+        /// Render the capture before the editor shows it, the destinations after the editor don't get what the user draws meanwhile
+        /// </summary>
+        private static async Task TakeSnapshotAsync(IExportSource source, CancellationToken cancellationToken)
+        {
+            if (source is not SurfaceExportSource surfaceSource)
+            {
+                return;
+            }
+
+            try
+            {
+                await surfaceSource.SnapshotAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The editor must still get the capture, the destinations after it report the problem when they have it too
+                Log.Warn("Couldn't render the capture before the editor opens", ex);
             }
         }
 

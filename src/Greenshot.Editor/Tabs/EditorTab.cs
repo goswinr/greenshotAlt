@@ -96,6 +96,26 @@ namespace Greenshot.Editor.Tabs
         public bool StatusIsFileSaved { get; private set; }
 
         /// <summary>
+        /// The file which was missing when it was looked for, null when the file was there
+        /// </summary>
+        private string _missingFile;
+
+        /// <summary>
+        /// The capture has a file, which was there when it was last looked for
+        /// </summary>
+        internal bool HasFile => Surface?.LastSaveFullPath != null && Surface.LastSaveFullPath != _missingFile;
+
+        /// <summary>
+        /// Grows with every save, for a check of the file which ran at the same time
+        /// </summary>
+        internal int SaveCount { get; private set; }
+
+        /// <summary>
+        /// Remember if the file of the capture is there
+        /// </summary>
+        internal void SetFileExists(bool exists) => _missingFile = exists ? null : Surface.LastSaveFullPath;
+
+        /// <summary>
         /// The title or the status changed
         /// </summary>
         public event EventHandler Changed;
@@ -169,6 +189,11 @@ namespace Greenshot.Editor.Tabs
             StatusText = text;
             StatusIsError = isError;
             StatusIsFileSaved = isFileSaved;
+            if (isFileSaved)
+            {
+                _missingFile = null;
+                SaveCount++;
+            }
             Changed?.Invoke(this, EventArgs.Empty);
         }
 

@@ -47,6 +47,8 @@ namespace Greenshot.Base.Core.Export
         private readonly Dictionary<string, Image> _renders = new Dictionary<string, Image>();
         private readonly Dictionary<string, EncodedImage> _encodings = new Dictionary<string, EncodedImage>();
         private Image _exportImage;
+        // ISurface.ChangeCount of what is exported
+        private int _changeCount;
         private int _openLeases;
         private bool _disposed;
         private bool? _keepPrivateMetadata;
@@ -59,6 +61,7 @@ namespace Greenshot.Base.Core.Export
             _surface = surface ?? throw new ArgumentNullException(nameof(surface));
             _ui = ui ?? throw new ArgumentNullException(nameof(ui));
             IsModified = isModified;
+            _changeCount = surface.ChangeCount;
         }
 
         /// <summary>
@@ -86,6 +89,54 @@ namespace Greenshot.Base.Core.Export
         /// Number of render leases which are not disposed yet (tests, rule R8).
         /// </summary>
         public int OpenLeases => Volatile.Read(ref _openLeases);
+
+        /// <summary>
+        /// Was the surface changed after it was rendered for this source? Then the export doesn't have the changes. Call it on the UI thread.
+        /// </summary>
+        public bool IsChangedSinceRender(ISurface surface) => surface.ChangeCount != Volatile.Read(ref _changeCount);
+
+        /// <summary>
+        /// Render the surface now, for all later exports of this source: for when the user can change the surface before they run
+        /// </summary>
+        public async Task SnapshotAsync(CancellationToken cancellationToken)
+        {
+            await _lock.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                ThrowIfDisposed();
+                await RenderExportImageLockedAsync(cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                _lock.Release();
+            }
+        }
+
+        /// <summary>
+        /// Render the surface once, on the UI thread: this source owns the result
+        /// </summary>
+        private async Task<Image> RenderExportImageLockedAsync(CancellationToken cancellationToken)
+        {
+            if (_exportImage == null)
+            {
+                var exportImage = await _ui.InvokeAsync(() =>
+                {
+                    var image = _surface.GetImageForExport();
+                    Volatile.Write(ref _changeCount, _surface.ChangeCount);
+                    return image;
+                }, cancellationToken).ConfigureAwait(false);
+                if (_disposed)
+                {
+                    // Disposed while rendering
+                    exportImage.Dispose();
+                    ThrowIfDisposed();
+                }
+
+                _exportImage = exportImage;
+            }
+
+            return _exportImage;
+        }
 
         public async Task<IImageLease> RenderAsync(SurfaceOutputSettings settings, CancellationToken cancellationToken)
         {
@@ -125,21 +176,7 @@ namespace Greenshot.Base.Core.Export
             }
             else
             {
-                // Render the surface once, on the UI thread: this source owns the result
-                if (_exportImage == null)
-                {
-                    var exportImage = await _ui.InvokeAsync(() => _surface.GetImageForExport(), cancellationToken).ConfigureAwait(false);
-                    if (_disposed)
-                    {
-                        // Disposed while rendering
-                        exportImage.Dispose();
-                        ThrowIfDisposed();
-                    }
-
-                    _exportImage = exportImage;
-                }
-
-                baseImage = _exportImage;
+                baseImage = await RenderExportImageLockedAsync(cancellationToken).ConfigureAwait(false);
                 ownsBaseImage = false;
             }
 
@@ -193,6 +230,10 @@ namespace Greenshot.Base.Core.Export
                     {
                         var elementsStream = RecyclableMemoryStreamFactory.GetStream("SurfaceExportSource.Elements");
                         long length = _surface.SaveElementsToStream(elementsStream);
+                        if (_exportImage == null)
+                        {
+                            Volatile.Write(ref _changeCount, _surface.ChangeCount);
+                        }
                         return (ImageHelper.Clone(_surface.Image), elementsStream, length);
                     }, cancellationToken).ConfigureAwait(false);
                     using (image)

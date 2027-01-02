@@ -50,6 +50,11 @@ namespace Greenshot.Base.Core.Export
 
             // UI event → background command: destinations run on the pool (rule R10 boundary)
             await ThreadPoolSwitch.SwitchToThreadPoolAsync();
+            if (destination.Designation is nameof(WellKnownDestinations.FileNoDialog) or nameof(WellKnownDestinations.FileDialog))
+            {
+                // One save at a time: the file saved last is the file of the surface
+                await surface.WaitForPendingSaveAsync().ConfigureAwait(false);
+            }
             using var source = await SurfaceExportSource.CreateAsync(surface, ui, cancellationToken).ConfigureAwait(false);
             var result = await ExportAsync(destination, source, captureDetails ?? surface.CaptureDetails, manuallyInitiated, userInteraction, cancellationToken).ConfigureAwait(false);
             await ExportResultHandler.ApplyAsync(destination, result, source, cancellationToken).ConfigureAwait(false);

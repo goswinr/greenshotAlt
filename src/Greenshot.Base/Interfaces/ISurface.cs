@@ -24,6 +24,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using Dapplo.Windows.Common.Structs;
 using Dapplo.Windows.Icons;
@@ -249,6 +250,18 @@ namespace Greenshot.Base.Interfaces
         void InvalidateElements(NativeRect rectangleToInvalidate);
 
         bool Modified { get; set; }
+
+        /// <summary>
+        /// Grows with every change of the surface: a save which took a while finds out if the surface still is what it saved
+        /// </summary>
+        int ChangeCount { get; }
+
+        /// <summary>
+        /// The save of a flow which still runs while the editor shows the surface already, else a completed task. It never fails; LastSaveFullPath
+        /// is set when the file was written. Wait for it (see SurfaceSaveExtensions.WaitForPendingSaveAsync) before anything is done with the file.
+        /// </summary>
+        Task PendingSave { get; set; }
+
         string LastSaveFullPath { get; set; }
         string UploadUrl { get; set; }
 

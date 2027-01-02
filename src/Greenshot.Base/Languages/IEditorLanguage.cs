@@ -207,6 +207,11 @@ namespace Greenshot.Base.Languages
         string DeleteFileFailed { get; }
 
         /// <summary>
+        /// The file does not exist anymore.
+        /// </summary>
+        string FileMissing { get; }
+
+        /// <summary>
         /// Choose an emoji
         /// </summary>
         string EmojiPicker { get; }

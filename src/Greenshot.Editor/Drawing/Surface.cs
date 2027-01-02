@@ -926,8 +926,21 @@ namespace Greenshot.Editor.Drawing
         public bool Modified
         {
             get => _modified;
-            set => _modified = value;
+            set
+            {
+                _modified = value;
+                if (value)
+                {
+                    ChangeCount++;
+                }
+            }
         }
+
+        /// <inheritdoc />
+        public int ChangeCount { get; private set; }
+
+        /// <inheritdoc />
+        public Task PendingSave { get; set; } = Task.CompletedTask;
 
         /// <summary>
         /// The DrawingMode property specifies the mode for drawing, more or less the element type.
@@ -1042,7 +1055,7 @@ namespace Greenshot.Editor.Drawing
             // Set new values
             Image = newImage;
 
-            _modified = true;
+            Modified = true;
         }
 
         /// <summary>
@@ -1191,6 +1204,7 @@ namespace Greenshot.Editor.Drawing
 
             if (_undoStack.Count > 0)
             {
+                ChangeCount++;
                 _inUndoRedo = true;
                 IMemento top = _undoStack.Pop();
                 _redoStack.Push(top.Restore());
@@ -1208,6 +1222,7 @@ namespace Greenshot.Editor.Drawing
             FinishDrawing(cancel: true);
             if (_redoStack.Count > 0)
             {
+                ChangeCount++;
                 _inUndoRedo = true;
                 IMemento top = _redoStack.Pop();
                 _undoStack.Push(top.Restore());
@@ -1239,6 +1254,7 @@ namespace Greenshot.Editor.Drawing
                 throw new InvalidOperationException("Invoking do within an undo/redo action.");
             }
 
+            ChangeCount++;
             // Another change finishes an element drawn with clicks first, its creation is the undo step before the change
             FinishDrawing(select: false);
             if (memento != null)
@@ -3289,12 +3305,12 @@ namespace Greenshot.Editor.Drawing
                 // Repaint where they are now: all selected elements moved, not only the dragged one
                 _mouseDownElement.Invalidate();
                 selectedElements.Invalidate();
-                _modified = true;
+                Modified = true;
             }
             else if (_drawingElement != null)
             {
                 _drawingElement.HandleMouseMove(currentMouse.X, currentMouse.Y);
-                _modified = true;
+                Modified = true;
             }
         }
 
@@ -3774,7 +3790,7 @@ namespace Greenshot.Editor.Drawing
             }
 
             NotifyAccessibleReorder();
-            _modified = true;
+            Modified = true;
         }
 
         /// <summary>
@@ -3852,7 +3868,7 @@ namespace Greenshot.Editor.Drawing
                 MakeUndoable(new DeleteElementMemento(this, elementToRemove), false);
             }
 
-            _modified = true;
+            Modified = true;
         }
 
         /// <summary>
@@ -4709,7 +4725,7 @@ namespace Greenshot.Editor.Drawing
             _drawingElement.HandleMouseMove(end.X, end.Y);
             _elements.Status = EditStatus.IDLE;
             FinishDrawingElement(end);
-            _modified = true;
+            Modified = true;
             return true;
         }
 
@@ -4784,7 +4800,7 @@ namespace Greenshot.Editor.Drawing
             }
 
             selectedElements.Invalidate();
-            _modified = true;
+            Modified = true;
             NotifyAccessibleBoundsChange();
         }
 

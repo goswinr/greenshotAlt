@@ -48,7 +48,9 @@ namespace Greenshot.Base.Core.Export
             string target = result.Target ?? destination.Descriptor?.DisplayName ?? destination.Designation;
             return source.UseSurfaceAsync(surface =>
             {
-                Apply(destination, result, surface, target);
+                // Changed while it was saved: the changes are not in the file
+                bool changedMeanwhile = source is SurfaceExportSource surfaceSource && surfaceSource.IsChangedSinceRender(surface);
+                Apply(destination, result, surface, target, changedMeanwhile);
                 return true;
             }, cancellationToken);
         }
@@ -74,7 +76,7 @@ namespace Greenshot.Base.Core.Export
             return null;
         }
 
-        private static void Apply(IDestination destination, ExportResult result, ISurface surface, string target)
+        private static void Apply(IDestination destination, ExportResult result, ISurface surface, string target, bool changedMeanwhile)
         {
             if (surface == null)
             {
@@ -95,12 +97,13 @@ namespace Greenshot.Base.Core.Export
                     surface.LastSaveFullPath = result.FilePath;
                     messageType = SurfaceMessageTyp.FileSaved;
                 }
-                surface.SendMessageEvent(destination, messageType, message);
 
-                if (result.ClearsModified)
+                // Before the message: the editor shows the state of the capture when it gets the message
+                if (result.ClearsModified && !changedMeanwhile)
                 {
                     surface.Modified = false;
                 }
+                surface.SendMessageEvent(destination, messageType, message);
             }
             else if (message != null)
             {

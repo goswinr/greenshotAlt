@@ -809,7 +809,11 @@ namespace Greenshot.Editor.Forms
         internal EditorTab AddTab(ISurface surface, bool outputMade, bool fitWindow)
         {
             var editorSurface = (Surface)surface;
-            editorSurface.Modified = !outputMade;
+            // Only when it is different: showing the capture is no change of it, its save can still run (see ISurface.ChangeCount)
+            if (editorSurface.Modified == outputMade)
+            {
+                editorSurface.Modified = !outputMade;
+            }
             editorSurface.TransparencyBackgroundBrush = new TextureBrush(GreenshotResources.GetImage("Checkerboard.Image"), WrapMode.Tile);
             var tab = new EditorTab(editorSurface);
             InsertTab(tab, Tabs.Count);
@@ -1015,18 +1019,38 @@ namespace Greenshot.Editor.Forms
         }
 
         /// <summary>
+        /// A tab waits for its save or asks if it may be closed
+        /// </summary>
+        private bool _closingTab;
+
+        /// <summary>
         /// Close the tab like the user does: a changed capture is saved first when the user wants it, the user can cancel
         /// </summary>
-        private async Task CloseTabAsync(EditorTab tab)
+        internal async Task CloseTabAsync(EditorTab tab)
         {
-            if (_closing || !await ConfirmCloseAsync(new[] { tab }))
+            if (_closing || _closingTab || tab == null)
             {
                 return;
             }
 
-            if (tab.Window == this)
+            _closingTab = true;
+            try
             {
-                CloseTab(tab);
+                await tab.Surface.WaitForPendingSaveAsync();
+                // The window can be closing by now, or the tab was closed or moved
+                if (_closing || tab.Window != this || !await ConfirmCloseAsync(new[] { tab }))
+                {
+                    return;
+                }
+
+                if (tab.Window == this)
+                {
+                    CloseTab(tab);
+                }
+            }
+            finally
+            {
+                _closingTab = false;
             }
         }
 
@@ -1036,13 +1060,92 @@ namespace Greenshot.Editor.Forms
         internal Func<string, IntPtr, bool> DeleteFile { get; set; } = RecycleBin.Delete;
 
         /// <summary>
+        /// Is the file there, replaced by the tests
+        /// </summary>
+        internal Func<string, bool> FileExists { get; set; } = File.Exists;
+
+        /// <summary>
+        /// The file of the tab when it is there. A missing file is shown in the status bar, and its buttons are disabled.
+        /// </summary>
+        /// <returns>null when the capture has no file, or the file is missing</returns>
+        private string GetExistingFile(EditorTab tab)
+        {
+            string path = tab?.Surface.LastSaveFullPath;
+            if (path == null)
+            {
+                return null;
+            }
+
+            bool exists = FileExists(path);
+            tab.SetFileExists(exists);
+            if (exists)
+            {
+                return path;
+            }
+
+            Log.InfoFormat("The file of a tab is missing: {0}", path);
+            tab.Surface.SendMessageEvent(this, SurfaceMessageTyp.Error, Texts.Editor.FileMissing);
+            return null;
+        }
+
+        /// <summary>
+        /// Look if the file of the shown tab is still there, e.g. after the user was in the Explorer. Not on the UI thread: a network share can take long.
+        /// </summary>
+        private async Task UpdateFileStateAsync()
+        {
+            var tab = SelectedTab;
+            string path = tab?.Surface.LastSaveFullPath;
+            if (path == null)
+            {
+                return;
+            }
+
+            int saveCount = tab.SaveCount;
+            bool exists = await FileExistsOnPoolAsync(FileExists, path);
+            if (IsDisposed || tab.Window != this || tab.SaveCount != saveCount || tab.Surface.LastSaveFullPath != path)
+            {
+                // Closed, moved or saved in the meantime
+                return;
+            }
+
+            tab.SetFileExists(exists);
+            UpdateDeleteFileButton();
+        }
+
+        private static async Task<bool> FileExistsOnPoolAsync(Func<string, bool> fileExists, string path)
+        {
+            await ThreadPoolSwitch.SwitchToThreadPoolAsync();
+            return fileExists(path);
+        }
+
+        /// <summary>
         /// Delete the file of the tab and close the tab, without asking to save changes: the user doesn't want the capture anymore.
         /// The window closes with its last tab. The tab stays open when its file isn't deleted.
         /// </summary>
-        internal void DeleteFileAndCloseTab(EditorTab tab)
+        internal async Task DeleteFileAndCloseTabAsync(EditorTab tab)
         {
-            string path = tab?.Surface.LastSaveFullPath;
-            if (_closing || path == null)
+            if (_closing || tab == null)
+            {
+                return;
+            }
+
+            // A save which still runs would write the file again after it was deleted
+            if (await tab.Surface.WaitForPendingSaveAsync())
+            {
+                DeleteFileAndCloseTab(tab);
+            }
+        }
+
+        private void DeleteFileAndCloseTab(EditorTab tab)
+        {
+            if (_closing || tab.Window != this)
+            {
+                // Closed or moved while it waited
+                return;
+            }
+
+            string path = GetExistingFile(tab);
+            if (path == null)
             {
                 return;
             }
@@ -1070,11 +1173,11 @@ namespace Greenshot.Editor.Forms
         }
 
         /// <summary>
-        /// The bin button needs a file, and like the other tools it is disabled while a crop waits for Confirm or Cancel
+        /// The bin button needs a file which exists, and like the other tools it is disabled while a crop waits for Confirm or Cancel
         /// </summary>
         private void UpdateDeleteFileButton()
         {
-            btnDeleteFile.Enabled = _surface?.LastSaveFullPath != null && !_controlsDisabledDueToConfirmable;
+            btnDeleteFile.Enabled = SelectedTab?.HasFile == true && !_controlsDisabledDueToConfirmable;
         }
 
         /// <summary>
@@ -1094,6 +1197,8 @@ namespace Greenshot.Editor.Forms
             {
                 // Not inside the FormClosing event, the window is closed at the end
                 await Task.Yield();
+                // A capture whose first save still runs counts as changed, but there is nothing to ask when the save succeeds
+                await Task.WhenAll(Tabs.Select(tab => tab.Surface.WaitForPendingSaveAsync()).ToList());
                 if (IsDisposed)
                 {
                     return true;
@@ -1318,6 +1423,7 @@ namespace Greenshot.Editor.Forms
             ShowTabState(tab, announce: false);
             RefreshEditorControls();
             ShowSurfaceInPanels();
+            UpdateFileStateAsync().FireAndLog("Check the file of the shown tab", Log);
         }
 
         /// <summary>
@@ -1938,14 +2044,21 @@ namespace Greenshot.Editor.Forms
 
         private void BtnSaveClick(object sender, EventArgs e)
         {
-            Save(_surface);
+            SaveWhenReadyAsync(_surface).FireAndLog("Save the capture", Log);
         }
 
         /// <summary>
         /// Save the capture to its file, or ask for the file when it wasn't saved yet (the save runs in the background)
         /// </summary>
-        private static void Save(Surface surface)
+        private static async Task SaveWhenReadyAsync(Surface surface)
         {
+            // While its first save runs the capture has no file yet, the user would be asked for one
+            await surface.WaitForPendingSaveAsync();
+            if (surface.IsDisposed)
+            {
+                return;
+            }
+
             var destinationDesignation = surface.LastSaveFullPath == null ? WellKnownDestinations.FileDialog : WellKnownDestinations.FileNoDialog;
             DestinationHelper.StartExport(destinationDesignation, surface);
         }
@@ -1978,7 +2091,7 @@ namespace Greenshot.Editor.Forms
 
         private void BtnDeleteFileClick(object sender, EventArgs e)
         {
-            DeleteFileAndCloseTab(SelectedTab);
+            DeleteFileAndCloseTabAsync(SelectedTab).FireAndLog("Delete the file of a tab and close it", Log);
         }
 
         /// <summary>
@@ -2267,6 +2380,7 @@ namespace Greenshot.Editor.Forms
         {
             UpdateClipboardSurfaceDependencies();
             UpdateUndoRedoSurfaceDependencies();
+            UpdateFileStateAsync().FireAndLog("Check the file of the shown tab", Log);
         }
 
         private void ImageEditorFormFormClosing(object sender, FormClosingEventArgs e)
@@ -2274,7 +2388,7 @@ namespace Greenshot.Editor.Forms
             // When the application must end there is no time to ask and to save, at the end of the session the editor state is saved
             // (see RestartManagerHelper), the exit of Greenshot closes the editors with CloseAllAsync first.
             bool mustClose = e.CloseReason is CloseReason.ApplicationExitCall or CloseReason.WindowsShutDown or CloseReason.TaskManagerClosing;
-            if (!_closeConfirmed && !mustClose && (_closing || Tabs.Any(tab => tab.Surface.Modified)))
+            if (!_closeConfirmed && !mustClose && (_closing || Tabs.Any(tab => tab.Surface.Modified || tab.Surface.HasPendingSave())))
             {
                 // The saves run in the background: the window closes when they are done
                 e.Cancel = true;
@@ -2847,12 +2961,20 @@ namespace Greenshot.Editor.Forms
 
         private void CopyPathMenuItemClick(object sender, EventArgs e)
         {
-            ClipboardHelper.SetClipboardData(_surface.LastSaveFullPath);
+            string path = GetExistingFile(SelectedTab);
+            if (path != null)
+            {
+                ClipboardHelper.SetClipboardData(path);
+            }
         }
 
         private void OpenDirectoryMenuItemClick(object sender, EventArgs e)
         {
-            Shell32Api.OpenFolderAndSelect(_surface.LastSaveFullPath);
+            string path = GetExistingFile(SelectedTab);
+            if (path != null)
+            {
+                Shell32Api.OpenFolderAndSelect(path);
+            }
         }
 
         /// <summary>
