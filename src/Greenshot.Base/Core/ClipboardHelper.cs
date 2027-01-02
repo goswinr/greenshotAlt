@@ -506,7 +506,7 @@ namespace Greenshot.Base.Core
                 // reported with bug #3594681
                 DisableReduceColors = true,
                 // The PNG is made on every copy, so this can be set lower than for files
-                PngCompressionLevel = Math.Max(1, Math.Min(9, pngCompressionLevel ?? CoreConfiguration?.ClipboardPngCompressionLevel ?? 8))
+                PngCompressionLevel = Math.Max(1, Math.Min(9, pngCompressionLevel ?? CoreConfiguration?.ClipboardPngCompressionLevel ?? 3))
             };
             try
             {

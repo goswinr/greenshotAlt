@@ -42,8 +42,8 @@ using Rectangle = SixLabors.ImageSharp.Rectangle;
 namespace Greenshot.Base.Core;
 
 /// <summary>
-/// Writes a PNG as small as possible without changing a single pixel, like optipng does:
-/// the smallest color type which still holds every pixel (a palette for up to 256 colors, no alpha channel when nothing is transparent), the configured zlib level (default 9),
+/// Writes a small PNG without changing a single pixel, like optipng does:
+/// the smallest color type which still holds every pixel (a palette for up to 256 colors, no alpha channel when nothing is transparent), the configured zlib level (default 3),
 /// and the filter strategy which wins on screenshots (none) or on photos (adaptive), chosen on bands of the image.
 /// </summary>
 public static class PngOptimizer

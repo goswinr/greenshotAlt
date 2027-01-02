@@ -51,7 +51,7 @@ is installed.
 Greenshot saves PNG, JPEG, BMP, GIF, TIFF, WebP, TGA, PBM, JPEG XR, ICO and .greenshot files on every PC, and PDF with the PDF
 plugin.
 
-- PNG files are written as small as possible without losing anything.
+- PNG files are written small and fast, without losing anything.
 - JPEG, BMP, GIF, TIFF and JPEG XR files are written by Windows itself, TIFF compressed (LZW) without losing anything.
 - Codecs installed in Windows are used for opening images only; saving doesn't depend on them.
 
@@ -96,8 +96,8 @@ recipes use them like for the original capture.
 
 These are in greenshot.ini only:
 
-- `OutputFilePngCompressionLevel` (1–9, default 9): how hard PNG files are compressed. Lower is faster and a little bigger.
-- `ClipboardPngCompressionLevel` (1–9, default 8): the same for the PNG on the clipboard.
+- `OutputFilePngCompressionLevel` (1–9, default 3): how hard PNG files are compressed. Higher is a little smaller, but 9 can take 10 seconds for a 4K map or photo.
+- `ClipboardPngCompressionLevel` (1–9, default 3): the same for the PNG on the clipboard.
 - `OutputFilePngPalette` (default True): write PNG files with few colors with a palette. Set it to False for programs which can't
   read such PNG files.
 - `ProcessEXIFOrientation` (default True): turn photos upright when opening them.
